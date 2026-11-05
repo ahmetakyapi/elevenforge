@@ -829,3 +829,70 @@ html.theme-switching::view-transition-new(root) {
     justify-self: center;
   }
 }
+/* globals.css'teki telefon kuralı `[data-match-scoreboard] > div`e iç boşluk
+   veriyor; süs katmanları o kuralın ızgara hücresi değil. */
+[data-match-scoreboard] > .possession-strip,
+[data-match-scoreboard] > .matchday-backdrop { padding: 0 !important; }
+@media (max-width: 760px) {
+  [data-match-scoreboard] .score-tile { font-size: 40px !important; }
+}
+
+/* ── 15. Kupa ağacı ──────────────────────────────────────────── */
+.cup-col { position: relative; }
+@media (prefers-reduced-motion: no-preference) {
+  .cup-col { animation: ef-rise 700ms var(--ease) both; animation-delay: calc(var(--col) * 110ms); }
+  .cup-tie::after, .cup-tie::before { transform-origin: 0 50%; animation: ef-line-draw 500ms var(--ease) both; animation-delay: calc(var(--col) * 110ms + 400ms); }
+}
+.cup-tie { transition: opacity var(--t) var(--ease), transform var(--t) var(--ease), box-shadow var(--t) var(--ease); }
+.cup-tie[data-decided]::after { background: color-mix(in oklab, var(--emerald) 55%, var(--border-strong)); }
+.cup-tie[data-you]::after,
+.cup-tie[data-you]::before { background: var(--accent); height: 2px; }
+[data-following] .cup-tie:not([data-lit]) { opacity: 0.32; }
+[data-following] .cup-tie[data-lit] {
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 55%, transparent), 0 10px 28px -14px var(--accent);
+}
+[data-following] .cup-tie[data-lit]::after,
+[data-following] .cup-tie[data-lit]::before { background: var(--accent); height: 2px; }
+
+.trophy-stage {
+  position: absolute;
+  left: 50%;
+  top: 6%;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+  width: 100%;
+}
+.trophy-stage::before {
+  content: "";
+  position: absolute;
+  inset: -30px 10% -10px;
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--gold) 22%, transparent), transparent);
+  z-index: -1;
+}
+.trophy-stage[data-decided]::before { background: radial-gradient(closest-side, color-mix(in oklab, var(--gold) 38%, transparent), transparent); }
+.trophy-art {
+  width: 110px;
+  height: auto;
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 6px 18px color-mix(in oklab, var(--gold) 45%, transparent));
+}
+.trophy-art .trophy-shine { stroke: color-mix(in oklab, #fff 70%, var(--gold)); stroke-width: 2.6; }
+.trophy-prize { font-size: 22px; font-weight: 800; color: var(--gold); letter-spacing: -0.03em; }
+@media (prefers-reduced-motion: no-preference) {
+  .trophy-art path { stroke-dasharray: 260; stroke-dashoffset: 260; animation: ef-draw 1.6s var(--ease) 700ms forwards; }
+  .trophy-art { animation: ef-float 5s ease-in-out 2.2s infinite; }
+}
+@keyframes ef-float { 50% { translate: 0 -5px; } }
+@media (max-width: 900px) {
+  .trophy-stage { position: relative; top: 0; left: 0; translate: none; margin: 8px 0 16px; }
+  .trophy-art { width: 80px; }
+}

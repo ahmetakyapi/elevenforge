@@ -2,6 +2,7 @@ import { LiveRefresh } from "@/components/dashboard-auto-refresh";
 import { PageHeader } from "@/components/craft/page-header";
 import { Trophy } from "lucide-react";
 import { Crest } from "@/components/ui/primitives";
+import { CupFollow } from "./cup-follow";
 import { requireLeagueContext } from "@/lib/session";
 import { loadCupBracket, type CupTie } from "@/lib/queries/cup";
 
@@ -54,6 +55,7 @@ export default async function CupPage() {
           Bu sezon için kupa eşleşmesi yok.
         </div>
       ) : (
+        <CupFollow>
         <div
           data-cup-bracket
           style={{
@@ -70,6 +72,7 @@ export default async function CupPage() {
           {rounds.map((round, idx) => (
             <RoundColumn
               key={idx}
+              index={idx}
               label={ROUND_LABEL[idx + 1] ?? `R${idx + 1}`}
               ties={round}
               ctxClubId={ctx.club.id}
@@ -77,7 +80,28 @@ export default async function CupPage() {
             />
           ))}
         </div>
+        </CupFollow>
       )}
+    </div>
+  );
+}
+
+/*
+ * Final sütununun boşluğu kupanın sahnesi: altın ışık havuzunun içinde
+ * çizgiyle çizilmiş kupa, altında ödül. Final oynanınca ışık güçlenir.
+ */
+function TrophyStage({ decided }: { decided: boolean }) {
+  return (
+    <div className="trophy-stage" data-decided={decided || undefined} aria-hidden>
+      <svg viewBox="0 0 120 140" className="trophy-art">
+        <path d="M34 18h52v26a26 26 0 0 1-52 0z" />
+        <path d="M34 26H18a14 14 0 0 0 16 22M86 26h16a14 14 0 0 1-16 22" />
+        <path d="M60 70v22M46 92h28l4 14H42z" />
+        <path d="M36 118h48" />
+        <path className="trophy-shine" d="M44 26v14a16 16 0 0 0 8 13" />
+      </svg>
+      <span className="trophy-prize t-mono">€15M</span>
+      <span className="t-caption">Kupa ödülü + prestij</span>
     </div>
   );
 }
@@ -87,14 +111,20 @@ function RoundColumn({
   ties,
   ctxClubId,
   isFinal,
+  index,
 }: {
+  index: number;
   label: string;
   ties: CupTie[];
   ctxClubId: string;
   isFinal: boolean;
 }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column" }}>
+    <div
+      className="cup-col"
+      data-final={isFinal || undefined}
+      style={{ display: "flex", flexDirection: "column", ["--col" as string]: index }}
+    >
       <span
         className="t-label"
         style={{
@@ -114,6 +144,7 @@ function RoundColumn({
           flex: 1,
         }}
       >
+        {isFinal && <TrophyStage decided={ties[0]?.winnerId != null} />}
         {ties.map((t) => (
           <Tie key={t.id} t={t} ctxClubId={ctxClubId} isFinal={isFinal} />
         ))}
@@ -137,6 +168,8 @@ function Tie({
     <div
       className="cup-tie"
       data-decided={decided || undefined}
+      data-you={youInTie || undefined}
+      data-clubs={[t.homeId, t.awayId].filter(Boolean).join(" ")}
       style={{
         position: "relative",
         background: youInTie
@@ -205,6 +238,7 @@ function Side({
 }) {
   return (
     <div
+      data-club={clubId ?? undefined}
       style={{
         display: "flex",
         alignItems: "center",

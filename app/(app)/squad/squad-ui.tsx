@@ -1,6 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import { RollingNumber } from "@/components/ui/rolling-number";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import {
@@ -490,8 +491,11 @@ function SquadHero({
         padding: "12px 18px",
         marginBottom: 14,
         borderRadius: 14,
-        background: "var(--panel)",
+        // Kulübün kendi rengi armanın arkasından hafifçe ışır — tek süs, bu
+        // bir iş ekranı (yukarıdaki not).
+        background: `radial-gradient(420px 140px at 0% 50%, color-mix(in oklab, ${userClubCrest.color} 22%, transparent), transparent 70%), var(--panel)`,
         border: "1px solid var(--border)",
+        boxShadow: "var(--shadow-sm), var(--shadow-inset)",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
@@ -521,7 +525,7 @@ function SquadHero({
               className="t-mono"
               style={{ fontSize: 16, fontWeight: 800, lineHeight: 1.15 }}
             >
-              {value}
+              <RollingNumber value={value} />
             </div>
             {sub && (
               <span className="t-caption">
