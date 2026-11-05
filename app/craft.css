@@ -337,55 +337,6 @@ html.theme-switching::view-transition-new(root) {
 .row-sweep:hover::before,
 .row-sweep:focus-visible::before { transform: scaleY(1); }
 
-/* ── 9. Alt bilgi finali ─────────────────────────────────────────
-   Kenardan kenara dev "ELEVENFORGE" dış çizgisi; ekrana girdikçe soldan
-   sağa ışıkla dolar. Aralık `entry`e bağlı: sayfanın son öğesi `cover`ın
-   sonuna hiç ulaşmaz, yarım kalırdı. */
-.footer-final {
-  position: relative;
-  margin-top: 72px;
-  /* clip, hidden DEĞİL: hidden kaydırma kabı sayılır ve view() zaman
-     çizelgesini bu kaba bağlar — dolgu hiç ilerlemez. */
-  overflow: clip;
-  padding: 8px 16px 0;
-  user-select: none;
-}
-.footer-word {
-  display: block;
-  width: 100%;
-  height: auto;
-  overflow: visible;
-}
-.footer-word text {
-  font-family: var(--font-manrope);
-  font-weight: 800;
-  letter-spacing: -0.04em;
-}
-.footer-word .fw-stroke {
-  fill: none;
-  stroke: color-mix(in oklab, var(--text) 14%, transparent);
-  stroke-width: 1;
-}
-.footer-word .fw-fill { fill: url(#fw-grad); }
-.footer-final .fw-fill-wrap { clip-path: inset(0 0 0 0); }
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .footer-final .fw-fill-wrap {
-      animation: ef-sweep linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 90%;
-    }
-  }
-}
-.footer-final::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 40%;
-  background: linear-gradient(180deg, transparent, var(--bg));
-  pointer-events: none;
-}
-
 /* ── 10. Küçük yardımcılar ───────────────────────────────────────── */
 /* Ritimli nabız — canlı/sonraki maç noktaları. */
 .live-dot {
@@ -1033,5 +984,3 @@ html.theme-switching::view-transition-new(root) {
   --danger: #f87171;
 }
 [data-theme="light"] .tactic-turf { background-color: #17553a; }
-[data-theme="light"] .footer-final { opacity: 0.55; }
-[data-theme="light"] .footer-word .fw-stroke { stroke: color-mix(in oklab, var(--text) 18%, transparent); }
