@@ -317,7 +317,7 @@ export default async function DashboardPage() {
             className="t-mono"
             style={{ fontSize: 26, fontWeight: 600, marginTop: 10 }}
           >
-            {d.myClub.position}.
+            <RollingNumber value={`${d.myClub.position}.`} />
           </div>
           <div className="t-small" style={{ color: "var(--muted)" }}>
             {d.leagueInfo.name}
@@ -329,7 +329,7 @@ export default async function DashboardPage() {
             className="t-mono"
             style={{ fontSize: 26, fontWeight: 600, marginTop: 10 }}
           >
-            {d.myClub.points}
+            <RollingNumber value={String(d.myClub.points)} delayMs={80} />
           </div>
           <div className="t-small" style={{ color: "var(--muted)" }}>
             {d.division.size} takım içinde · {d.division.name}
@@ -341,7 +341,7 @@ export default async function DashboardPage() {
             className="t-mono"
             style={{ fontSize: 26, fontWeight: 600, marginTop: 10 }}
           >
-            {d.squadStatus.total}
+            <RollingNumber value={String(d.squadStatus.total)} delayMs={160} />
           </div>
           <div
             className="t-small"
@@ -374,7 +374,7 @@ export default async function DashboardPage() {
               color: "var(--emerald)",
             }}
           >
-            {fmtEUR(d.myClub.balanceEur)}
+            <RollingNumber value={fmtEUR(d.myClub.balanceEur)} delayMs={240} />
           </div>
           <div className="t-small" style={{ color: "var(--muted)" }}>
             Toplam bakiye

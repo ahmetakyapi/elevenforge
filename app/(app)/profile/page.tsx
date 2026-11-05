@@ -254,7 +254,7 @@ function TrophyCabinet({
             borderRadius: 12,
           }}
         >
-          <div style={{ fontSize: 30, opacity: 0.5 }}>🏆</div>
+          <Trophy size={30} strokeWidth={1.4} aria-hidden style={{ color: "var(--gold)", opacity: 0.6 }} />
           <div style={{ fontWeight: 600, marginTop: 8 }}>Vitrin Boş</div>
           <div
             className="t-caption"
