@@ -10,13 +10,23 @@ import type { CSSProperties } from "react";
  * SeasonTicks: sezonun her haftası bir çentik. Geçen haftalar dolu, içinde
  * bulunulan hafta yanıp söner; sezonun neresinde olunduğu tek bakışta okunur.
  */
-export function MatchdayBackdrop({ home, away }: { home?: string; away?: string }) {
+export function MatchdayBackdrop({
+  home,
+  away,
+  centered = false,
+}: {
+  home?: string;
+  away?: string;
+  /** Saha çizgileri kartın ortasında, tam genişlikte (maç tabelası). */
+  centered?: boolean;
+}) {
   const h = home ?? "var(--accent)";
   const a = away ?? "var(--accent-2)";
   return (
     <div
       aria-hidden
       className="matchday-backdrop"
+      data-centered={centered || undefined}
       style={{ "--home": h, "--away": a } as CSSProperties}
     >
       <svg className="matchday-lines" viewBox="0 0 800 320" preserveAspectRatio="xMidYMid slice">

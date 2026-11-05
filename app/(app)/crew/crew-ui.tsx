@@ -207,7 +207,7 @@ export default function CrewUi({ data }: { data: CrewPageData }) {
               Lig Sohbeti
             </h1>
           </div>
-          <div
+          <div data-no-reveal
             style={{
               flex: 1,
               overflowY: "auto",
@@ -361,7 +361,7 @@ export default function CrewUi({ data }: { data: CrewPageData }) {
               }}
             />
           </div>
-          <div style={{ flex: 1, overflowY: "auto" }}>
+          <div data-no-reveal style={{ flex: 1, overflowY: "auto" }}>
             {data.feed.length === 0 && (
               <div
                 className="t-small"

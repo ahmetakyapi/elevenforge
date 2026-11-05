@@ -563,7 +563,7 @@ export default async function DashboardPage() {
               sliced in half) above 250px of empty card. A zero basis lets
               the table set the row height; on a phone, where the two stack,
               the minimum keeps a readable window. */}
-          <div
+          <div data-no-reveal
             style={{
               display: "flex",
               flexDirection: "column",

@@ -7,6 +7,62 @@ import { Crest, EmptyState, GlassCard } from "@/components/ui/primitives";
 import type { MatchReplayData, NextFixturePreview } from "@/lib/queries/match";
 import { NextMatchCountdown } from "../dashboard/next-match-countdown";
 import { MatchReplay } from "./replay";
+import { MatchdayBackdrop } from "../dashboard/matchday-art";
+
+/*
+ * Skor karosu. Sonuç açılmadan "?" taşıyan boş bir tabela karosudur; açılınca
+ * karo yeni değerle yeniden bağlanır (key) ve tabeladaki gibi yukarıdan
+ * aşağı döner. Kazanan taraf yeşil yanar, kaybeden söner.
+ */
+function ScoreTile({
+  value,
+  tone,
+  delay = 0,
+}: {
+  value: number | null;
+  tone: "win" | "lose" | "draw";
+  delay?: number;
+}) {
+  return (
+    <span
+      key={value === null ? "hidden" : `v${value}`}
+      className="score-tile t-mono"
+      data-match-score
+      data-tone={value === null ? "hidden" : tone}
+      style={{ animationDelay: `${delay}ms` }}
+    >
+      {value === null ? "?" : value}
+    </span>
+  );
+}
+
+/* Topla oynama: iki kulübün rengiyle, tabelanın alt kenarı boyunca. Skoru
+   açık etmez, maçın nasıl geçtiğini sezdirir. */
+function PossessionStrip({
+  home,
+  away,
+  homeColor,
+  awayColor,
+}: {
+  home: number;
+  away: number;
+  homeColor: string;
+  awayColor: string;
+}) {
+  const total = home + away || 1;
+  return (
+    <div
+      className="possession-strip"
+      role="img"
+      aria-label={`Topla oynama: ev sahibi yüzde ${home}, deplasman yüzde ${away}`}
+      style={{
+        ["--home" as string]: homeColor,
+        ["--away" as string]: awayColor,
+        ["--split" as string]: `${(home / total) * 100}%`,
+      }}
+    />
+  );
+}
 
 type StatsTab = "feed" | "stats";
 
@@ -89,16 +145,10 @@ export default function MatchUi({
               marginBottom: 16,
             }}
           >
-            <div
-              style={{
-                position: "absolute",
-                inset: 0,
-                pointerEvents: "none",
-                background: `
-                  radial-gradient(600px 220px at 20% 0%, color-mix(in oklab, ${homeWon ? "var(--emerald)" : "var(--accent)"} 16%, transparent), transparent 60%),
-                  radial-gradient(600px 220px at 80% 100%, color-mix(in oklab, ${awayWon ? "var(--emerald)" : "var(--accent-2)"} 14%, transparent), transparent 60%)
-                `,
-              }}
+            <MatchdayBackdrop
+              home={match.homeClubCrest.color}
+              away={match.awayClubCrest.color}
+              centered
             />
             <div
               style={{
@@ -133,35 +183,16 @@ export default function MatchUi({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "baseline", gap: 14 }}>
-                  <span
-                    className="t-mono"
-                    data-match-score
-                    style={{
-                      fontSize: 72,
-                      fontWeight: 800,
-                      letterSpacing: "-0.04em",
-                      lineHeight: 1,
-                      color: homeWon ? "var(--emerald)" : awayWon ? "var(--muted-2)" : "var(--text)",
-                      textShadow: homeWon ? "0 0 32px color-mix(in oklab, var(--emerald) 35%, transparent)" : "none",
-                    }}
-                  >
-                    {revealed ? match.homeScore : "•"}
-                  </span>
+                  <ScoreTile
+                    value={revealed ? match.homeScore : null}
+                    tone={homeWon ? "win" : awayWon ? "lose" : "draw"}
+                  />
                   <span style={{ fontSize: 28, color: "var(--muted-2)", fontWeight: 300 }}>–</span>
-                  <span
-                    className="t-mono"
-                    data-match-score
-                    style={{
-                      fontSize: 72,
-                      fontWeight: 800,
-                      letterSpacing: "-0.04em",
-                      lineHeight: 1,
-                      color: awayWon ? "var(--emerald)" : homeWon ? "var(--muted-2)" : "var(--text)",
-                      textShadow: awayWon ? "0 0 32px color-mix(in oklab, var(--emerald) 35%, transparent)" : "none",
-                    }}
-                  >
-                    {revealed ? match.awayScore : "•"}
-                  </span>
+                  <ScoreTile
+                    value={revealed ? match.awayScore : null}
+                    tone={awayWon ? "win" : homeWon ? "lose" : "draw"}
+                    delay={90}
+                  />
                 </div>
                 <div
                   style={{
@@ -211,6 +242,12 @@ export default function MatchUi({
                 <Crest clubId={match.awayClubId} size={80} club={match.awayClubCrest} />
               </div>
             </div>
+            <PossessionStrip
+              home={match.stats.possessionHome}
+              away={match.stats.possessionAway}
+              homeColor={match.homeClubCrest.color}
+              awayColor={match.awayClubCrest.color}
+            />
           </GlassCard>
         );
       })()}

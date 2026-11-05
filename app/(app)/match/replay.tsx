@@ -307,7 +307,7 @@ export function MatchReplay({
       )}
 
       {/* ── The feed ───────────────────────────────────────────── */}
-      <div
+      <div data-no-reveal
         ref={feedRef}
         style={{
           flex: 1,

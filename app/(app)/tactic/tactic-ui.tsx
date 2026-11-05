@@ -652,31 +652,40 @@ export default function TacticPage({
           pad={0}
           hover={false}
           data-tactic-pitch
-          style={{ overflow: "hidden", position: "relative", minHeight: 600 }}
+          className="tactic-pitch"
+          style={{ overflow: "hidden" }}
         >
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              background:
-                "linear-gradient(180deg, color-mix(in oklab, #0a1e14 80%, var(--bg)) 0%, color-mix(in oklab, #051a10 80%, var(--bg)) 100%)",
-            }}
-          >
+          <div className="tactic-turf">
+            {/* Biçilmiş çim, projektör ışığı ve tam saha çizgileri: ceza
+                yayları, penaltı noktaları, köşe yayları. Çizgiler yüklemede
+                bir kez çizilir (craft.css § 14). */}
             <svg
+              className="tactic-lines"
               width="100%"
               height="100%"
               viewBox="0 0 600 800"
               preserveAspectRatio="none"
-              style={{ position: "absolute", inset: 0, opacity: 0.5 }}
+              aria-hidden
             >
-              <g stroke="rgba(255,255,255,0.25)" strokeWidth="1.5" fill="none">
-                <rect x="20" y="20" width="560" height="760" />
-                <line x1="20" y1="400" x2="580" y2="400" strokeDasharray="4,4" />
-                <circle cx="300" cy="400" r="70" />
-                <rect x="140" y="20" width="320" height="150" />
-                <rect x="220" y="20" width="160" height="60" />
-                <rect x="140" y="630" width="320" height="150" />
-                <rect x="220" y="720" width="160" height="60" />
+              <g fill="none">
+                <rect pathLength="1" x="20" y="20" width="560" height="760" />
+                <line pathLength="1" x1="20" y1="400" x2="580" y2="400" />
+                <circle pathLength="1" cx="300" cy="400" r="70" />
+                <rect pathLength="1" x="140" y="20" width="320" height="150" />
+                <rect pathLength="1" x="220" y="20" width="160" height="60" />
+                <path pathLength="1" d="M240 170 A70 70 0 0 0 360 170" />
+                <rect pathLength="1" x="140" y="630" width="320" height="150" />
+                <rect pathLength="1" x="220" y="720" width="160" height="60" />
+                <path pathLength="1" d="M240 630 A70 70 0 0 1 360 630" />
+                <path pathLength="1" d="M20 34 A14 14 0 0 0 34 20" />
+                <path pathLength="1" d="M566 20 A14 14 0 0 0 580 34" />
+                <path pathLength="1" d="M20 766 A14 14 0 0 1 34 780" />
+                <path pathLength="1" d="M566 780 A14 14 0 0 1 580 766" />
+              </g>
+              <g className="spots">
+                <circle cx="300" cy="400" r="3.5" />
+                <circle cx="300" cy="130" r="3" />
+                <circle cx="300" cy="670" r="3" />
               </g>
             </svg>
             {slots.map((slot, i) => {
@@ -690,14 +699,17 @@ export default function TacticPage({
                     e.stopPropagation();
                     onPitchClick(i);
                   }}
+                  className="tactic-slot"
+                  data-selected={isSelected || undefined}
                   style={{
-                    position: "absolute",
-                    left: `${slot.x}%`,
-                    top: `${slot.y}%`,
-                    transform: "translate(-50%, -50%)",
+                    // Konum transform'la (konteyner birimleri): diziliş
+                    // değişince on bir oyuncu yeni yerine süzülür, yerleşim
+                    // hesaplanmaz. craft.css § 14.
+                    ["--x" as string]: slot.x,
+                    ["--y" as string]: slot.y,
+                    ["--i" as string]: i,
                     cursor: "pointer",
                     userSelect: "none",
-                    transition: "opacity var(--t) var(--ease), transform var(--t) var(--ease), color var(--t) var(--ease), background-color var(--t) var(--ease), border-color var(--t) var(--ease), box-shadow var(--t) var(--ease)",
                     zIndex: isSelected ? 10 : 1,
                   }}
                 >
@@ -722,6 +734,7 @@ export default function TacticPage({
           <span className="t-label">Yedekler ({bench.length})</span>
           <div
             data-tactic-bench-list
+            data-no-reveal
             style={{
               display: "flex",
               flexDirection: "column",

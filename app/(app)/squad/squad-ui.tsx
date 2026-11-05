@@ -1125,7 +1125,7 @@ function PlayerTable({
   ];
 
   return (
-    <div
+    <div data-no-reveal
       data-dense-table
       data-dense-table-xwide
       style={{
@@ -1429,7 +1429,7 @@ function PlayerSheet({
         padding: 20,
       }}
     >
-      <div
+      <div data-no-reveal
         data-modal-sheet
         onClick={(e) => e.stopPropagation()}
         style={{

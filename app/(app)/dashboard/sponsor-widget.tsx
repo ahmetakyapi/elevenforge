@@ -121,7 +121,7 @@ export function SponsorWidget({
             padding: 20,
           }}
         >
-          <div
+          <div data-no-reveal
             data-modal
             data-modal-panel
             onClick={(e) => e.stopPropagation()}
