@@ -53,3 +53,21 @@ export function isActivePath(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+
+/*
+ * Menü sırasından yön: hedef, bulunduğun sayfanın sağındaysa sayfa sağdan
+ * gelir (`nav-forward`), solundaysa soldan (`nav-back`). Menüde olmayan bir
+ * sayfadan (oyuncu, kulüp, profil) menüye dönmek geri sayılır.
+ * Animasyonlar app/craft.css § 6; tür app/(app)/template.tsx'te okunur.
+ */
+export function navTransition(
+  pathname: string,
+  href: string,
+  order: readonly { href: string }[] = NAV_MAIN,
+): string[] | undefined {
+  const from = order.findIndex((item) => isActivePath(pathname, item.href));
+  const to = order.findIndex((item) => item.href === href);
+  if (to === -1 || from === to) return undefined;
+  if (from === -1) return ["nav-back"];
+  return [to > from ? "nav-forward" : "nav-back"];
+}

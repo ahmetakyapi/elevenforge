@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageHeader } from "@/components/craft/page-header";
 import { LiveRefresh } from "@/components/dashboard-auto-refresh";
 import { ChevronRight, ListOrdered } from "lucide-react";
 import { Crest } from "@/components/ui/primitives";
@@ -14,6 +15,66 @@ const FORM_TINT: Record<"W" | "D" | "L", string> = {
   L: "var(--danger)",
 };
 
+// The row data is engine-side W/D/L; the screen speaks Turkish, like the
+// dashboard's form strip: Galibiyet / Beraberlik / Mağlubiyet.
+const FORM_LETTER: Record<"W" | "D" | "L", string> = { W: "G", D: "B", L: "M" };
+
+type PodiumRow = {
+  clubId: string;
+  name: string;
+  shortName: string;
+  color: string;
+  color2: string;
+  pts: number;
+  w: number;
+  gf: number;
+  ga: number;
+  isMe?: boolean;
+};
+
+/*
+ * İlk üç, tablonun üstünde kürsüde: lider ortada ve yüksekte, ikinci solda,
+ * üçüncü sağda. Kulübün kendi rengi kartın tepesinden ışık olarak iner;
+ * liderle arayı puan farkı söyler. Tablo aynı bilgiyi satır olarak verir —
+ * bu, sayfanın boş üst yarısını "ligde neler oluyor"un tek bakışına çevirir.
+ */
+function Podium({ rows, leaderPts }: { rows: PodiumRow[]; leaderPts: number }) {
+  if (rows.length < 3) return null;
+  const order = [rows[1], rows[0], rows[2]];
+  const place = [2, 1, 3];
+  return (
+    <div className="podium" aria-label="İlk üç">
+      {order.map((r, i) => (
+        <Link
+          key={r.clubId}
+          href={`/club/${r.clubId}`}
+          className="podium-step"
+          data-place={place[i]}
+          data-is-me={r.isMe || undefined}
+          style={{ ["--club" as string]: r.color, ["--club-2" as string]: r.color2 }}
+        >
+          <span className="podium-rank t-mono" aria-hidden>{place[i]}</span>
+          <Crest
+            clubId={r.clubId}
+            size={place[i] === 1 ? 64 : 52}
+            club={{ color: r.color, color2: r.color2, short: r.shortName }}
+          />
+          <span className="podium-name">{r.name}</span>
+          <span className="podium-pts t-mono">
+            {r.pts}
+            <small> puan</small>
+          </span>
+          <span className="t-caption">
+            {place[i] === 1
+              ? `${r.w} galibiyet · ${r.gf - r.ga >= 0 ? "+" : ""}${r.gf - r.ga} averaj`
+              : `Liderin ${leaderPts - r.pts} puan gerisinde`}
+          </span>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
 export default async function StandingsPage() {
   const ctx = await requireLeagueContext();
   const d = await loadDashboardData(ctx);
@@ -21,41 +82,33 @@ export default async function StandingsPage() {
   return (
     <div style={{ maxWidth: 1100, margin: "0 auto", padding: "20px 28px 60px" }}>
       <LiveRefresh intervalMs={45000} />
-      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 24 }}>
-        <div
-          style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            background: "color-mix(in oklab, var(--accent) 22%, transparent)",
-            color: "var(--accent)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <ListOrdered size={22} strokeWidth={1.6} />
-        </div>
-        <div>
-          <h1 className="t-h1">
-            {d.leagueInfo.name}
-          </h1>
-          <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
+      <PageHeader
+        tone="var(--accent)"
+        icon={<ListOrdered size={24} strokeWidth={1.6} />}
+        title={<>{d.leagueInfo.name}</>}
+        sub={
+          <>
             Sezon {d.leagueInfo.seasonNumber} · Hafta {d.leagueInfo.weekNumber} ·{" "}
             {d.division.name}, {d.division.size} takım ·{" "}
             {d.leagueInfo.memberCount} insan + {d.leagueInfo.botCount} bot
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
+
+      <Podium rows={d.standings.slice(0, 3)} leaderPts={d.standings[0]?.pts ?? 0} />
 
       <div
         data-dense-table
         data-dense-table-xwide
+        data-reveal-rows
         style={{
           background: "var(--panel)",
           border: "1px solid var(--border)",
-          borderRadius: 12,
-          overflow: "hidden",
+          borderRadius: 14,
+          // clip, not hidden: hidden is a scroll container, and the rows'
+          // view() reveal would bind to it instead of the page.
+          overflow: "clip",
+          boxShadow: "var(--shadow-md), var(--shadow-inset)",
         }}
       >
         <div
@@ -99,8 +152,9 @@ export default async function StandingsPage() {
             <Link
               key={row.clubId}
               href={`/club/${row.clubId}`}
-              className="standings-row"
+              className="standings-row row-sweep"
               data-is-me={row.isMe || undefined}
+              data-zone={promo ? "up" : releg ? "down" : undefined}
               style={{
                 display: "grid",
                 gridTemplateColumns:
@@ -218,7 +272,7 @@ export default async function StandingsPage() {
                         fontWeight: 700,
                       }}
                     >
-                      {r}
+                      {FORM_LETTER[r]}
                     </span>
                   ))
                 )}

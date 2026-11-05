@@ -20,11 +20,64 @@ function GithubMark({ size = 14 }: { size?: number }) {
  * Footer credit pinned to the bottom of every authenticated page. Links to
  * the project author's GitHub profile so visitors can find more work.
  */
+function Wordmark({ filled }: { filled?: boolean }) {
+  return (
+    <svg
+      className="footer-word"
+      viewBox="0 0 1200 176"
+      preserveAspectRatio="xMidYMid meet"
+      aria-hidden
+      focusable="false"
+    >
+      {filled && (
+        <defs>
+          <linearGradient id="fw-grad" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0" stopColor="var(--accent)" stopOpacity="0.55" />
+            <stop offset="0.55" stopColor="var(--accent-2)" stopOpacity="0.35" />
+            <stop offset="1" stopColor="var(--accent-2)" stopOpacity="0.08" />
+          </linearGradient>
+        </defs>
+      )}
+      <text
+        x="600"
+        y="150"
+        textAnchor="middle"
+        fontSize="196"
+        textLength="1180"
+        lengthAdjust="spacingAndGlyphs"
+        className={filled ? "fw-fill" : "fw-stroke"}
+      >
+        ELEVENFORGE
+      </text>
+    </svg>
+  );
+}
+
+/**
+ * Alt bilgi finali: kenardan kenara dev "ELEVENFORGE". Dış çizgi hep orada;
+ * dolgu katmanı ekrana girdikçe soldan sağa açılır (craft.css § 9). Süs,
+ * ekran okuyucudan gizli; marka adı zaten aşağıdaki satırda metin olarak var.
+ */
+function FooterFinal() {
+  return (
+    <div className="footer-final" aria-hidden>
+      <div style={{ position: "relative", maxWidth: 1600, margin: "0 auto" }}>
+        <Wordmark />
+        <div className="fw-fill-wrap" style={{ position: "absolute", inset: 0 }}>
+          <Wordmark filled />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function FooterCredit() {
   return (
+    <>
+    <FooterFinal />
     <footer
       style={{
-        marginTop: 60,
+        position: "relative",
         padding: "24px 28px",
         borderTop: "1px solid var(--border)",
         display: "flex",
@@ -64,5 +117,6 @@ export function FooterCredit() {
       <span style={{ opacity: 0.5 }}>·</span>
       <span>Geliştiren: Ahmet Akyapı</span>
     </footer>
+    </>
   );
 }

@@ -14,7 +14,9 @@
  * shape is `{ theme, accent }`; accent is preserved on write so toggling the
  * theme does not silently reset someone's accent colour.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
+
+let activeTransition: ViewTransition | null = null;
 import { Moon, Sun } from "lucide-react";
 
 const STORAGE_KEY = "ef.tweaks";
@@ -59,13 +61,41 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
     }
   };
 
+  /*
+   * Yeni tema tıklanan noktadan büyüyen bir daireyle açılır (craft.css § 6,
+   * dev-starter guides/03-theming.md § 3). Çapraz solma iki temanın arasında
+   * hiçbir temaya ait olmayan bir gri gösterirdi. Üst üste iki tıklamada
+   * sınıfı yalnız en son başlayan geçiş kaldırır.
+   */
+  const switchWithReveal = (e: MouseEvent<HTMLButtonElement>, next: Theme) => {
+    const root = document.documentElement;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || typeof document.startViewTransition !== "function") {
+      apply(next);
+      return;
+    }
+    const box = e.currentTarget.getBoundingClientRect();
+    const x = e.detail > 0 ? e.clientX : box.left + box.width / 2;
+    const y = e.detail > 0 ? e.clientY : box.top + box.height / 2;
+    root.style.setProperty("--vt-x", `${x}px`);
+    root.style.setProperty("--vt-y", `${y}px`);
+    root.classList.add("theme-switching");
+    const transition = document.startViewTransition(() => apply(next));
+    activeTransition = transition;
+    void transition.finished.finally(() => {
+      if (activeTransition !== transition) return;
+      activeTransition = null;
+      root.classList.remove("theme-switching");
+    });
+  };
+
   const isLight = theme === "light";
   const label = isLight ? "Koyu temaya geç" : "Açık temaya geç";
 
   return (
     <button
       type="button"
-      onClick={() => apply(isLight ? "dark" : "light")}
+      onClick={(e) => switchWithReveal(e, isLight ? "dark" : "light")}
       title={label}
       aria-label={label}
       // Before mount the value is a guess, so the icon is held back rather

@@ -1,4 +1,5 @@
 import { Settings, ShieldAlert } from "lucide-react";
+import { PageHeader } from "@/components/craft/page-header";
 import { requireLeagueContext } from "@/lib/session";
 import { LeagueSettingsForm } from "./form";
 
@@ -10,31 +11,17 @@ export default async function LeagueSettingsPage() {
 
   return (
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 28px 60px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 24 }}>
-        <div
-          style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            background: "color-mix(in oklab, var(--indigo) 22%, transparent)",
-            color: "var(--indigo)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Settings size={22} strokeWidth={1.6} />
-        </div>
-        <div>
-          <h1 className="t-h1">
-            {ctx.league.name}
-          </h1>
-          <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
+      <PageHeader
+        tone="var(--indigo)"
+        icon={<Settings size={24} strokeWidth={1.6} />}
+        title={<>{ctx.league.name}</>}
+        sub={
+          <>
             Davet kodu <span className="t-mono">{ctx.league.inviteCode}</span> ·{" "}
             Sezon {ctx.league.seasonNumber} · Hafta {ctx.league.weekNumber}
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {!isCommissioner ? (
         <div

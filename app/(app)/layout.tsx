@@ -5,6 +5,7 @@ import { ToastProvider } from "@/components/ui/toast";
 import { TweaksPanel } from "@/components/tweaks/tweaks-panel";
 import { FooterCredit } from "@/components/layout/footer-credit";
 import { tryLeagueContext } from "@/lib/session";
+import { PointerLight } from "@/components/craft/pointer-light";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const ctx = await tryLeagueContext();
@@ -48,6 +49,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <FooterCredit />
         <MobileBottomNav />
         <TweaksPanel />
+        <PointerLight />
       </div>
     </ToastProvider>
   );

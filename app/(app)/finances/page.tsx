@@ -1,4 +1,5 @@
 import { ArrowDownRight, ArrowUpRight, Wallet } from "lucide-react";
+import { PageHeader } from "@/components/craft/page-header";
 import { LiveRefresh } from "@/components/dashboard-auto-refresh";
 import { requireLeagueContext } from "@/lib/session";
 import { loadFinances, type FinanceLine } from "@/lib/queries/finances";
@@ -36,37 +37,16 @@ export default async function FinancesPage() {
     <div style={{ maxWidth: 1100, margin: "0 auto", padding: "20px 28px 60px" }}>
       <LiveRefresh intervalMs={60_000} />
 
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 14,
-          marginBottom: 22,
-        }}
-      >
-        <div
-          style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            background: "color-mix(in oklab, var(--emerald) 20%, transparent)",
-            color: "var(--emerald)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Wallet size={22} strokeWidth={1.6} />
-        </div>
-        <div>
-          <h1 className="t-h1">
-            {ctx.club.name}
-          </h1>
-          <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
+      <PageHeader
+        tone="var(--emerald)"
+        icon={<Wallet size={24} strokeWidth={1.6} />}
+        title={<>{ctx.club.name}</>}
+        sub={
+          <>
             Finans · son 30 gün
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* Headline: balance, and what the last 30 days did to it. */}
       <section

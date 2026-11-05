@@ -1,0 +1,687 @@
+/* ───────────────────────────────────────────────────────────────
+   ElevenForge — zanaat katmanı (sanatsal tur, Kasım 2026)
+
+   Bütün ekranlara dokunan görsel ayrıntılar tek dosyada. Kurallar:
+   - Yalnız transform / translate / scale / opacity / clip-path canlandırılır;
+     yerleşimi (width, top, height) değiştiren animasyon yok.
+   - Kaydırmaya bağlı her şey `@supports (animation-timeline: view())`
+     içinde: desteklemeyen tarayıcı durağan, tam görünür sayfayı görür.
+   - `prefers-reduced-motion: reduce` altında hiçbir şey kıpırdamaz.
+   - Kart belirmesi `transform` DEĞİL, bireysel `translate`/`scale`
+     özelliklerini canlandırır: `.glass-hover:hover { transform }` kaldırma
+     efekti animasyonun altında ezilmesin diye.
+─────────────────────────────────────────────────────────────── */
+
+@property --spot-a {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+/* ── 1. Film greni ───────────────────────────────────────────────
+   Tam ekran sabit katman, gürültü SVG'si MASKE olarak: renk temadan gelir,
+   karışım modu yok (bileşimci her karede harmanlamasın). */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background: var(--grain-ink, #fff);
+  opacity: 0.035;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1.6 -0.35'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1.6 -0.35'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+[data-theme="light"] body::after { --grain-ink: #0f172a; opacity: 0.03; }
+
+/* ── 2. Stadyum ışığı zemini ─────────────────────────────────────
+   Köşe ışıklarının üstüne, ekranın tepesinden inen iki projektör huzmesi ve
+   sahanın çizgilerini hatırlatan çok soluk bir ızgara. Hepsi sabit, tek
+   katman; kaydırmada boyanmaz. */
+.app-bg::before,
+.app-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.app-bg::before {
+  background:
+    conic-gradient(from 168deg at 18% -8%, transparent 0deg, color-mix(in oklab, var(--accent) 9%, transparent) 9deg, transparent 20deg),
+    conic-gradient(from 172deg at 84% -8%, transparent 0deg, color-mix(in oklab, var(--accent-2) 7%, transparent) 8deg, transparent 18deg);
+  -webkit-mask: linear-gradient(180deg, #000 0%, transparent 70%);
+  mask: linear-gradient(180deg, #000 0%, transparent 70%);
+}
+.app-bg::after {
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--text) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--text) 4%, transparent) 1px, transparent 1px);
+  background-size: 72px 72px;
+  -webkit-mask: radial-gradient(1100px 620px at 50% -10%, #000 0%, transparent 72%);
+  mask: radial-gradient(1100px 620px at 50% -10%, #000 0%, transparent 72%);
+  opacity: 0.55;
+}
+[data-theme="light"] .app-bg::before { opacity: 0.7; }
+
+/* ── 3. İmleç ışığı ──────────────────────────────────────────────
+   `PointerLight` (components/craft/pointer-light.tsx) üzerinde durulan
+   `.glass` kartına --mx/--my yazar. Işık kartın kendi arka plan resmi:
+   sözde öğe yok, konum değişmez, düzen kaymaz. Yalnız ince işaretçi. */
+/* Işığın kendisi globals.css → `.glass` arka planının ilk katmanı;
+   burada yalnızca yoğunluğu. Kaba işaretçide %0 kalır. */
+@media (pointer: fine) {
+  .glass:hover { --spot-a: 8%; }
+  [data-theme="light"] .glass:hover { --spot-a: 6%; }
+}
+
+/* ── 4. Kaydırmaya bağlı kart belirmesi ──────────────────────────
+   Ekrana giren her cam kart aşağıdan, hafif küçükten yerine oturur. İlk
+   ekrandakiler zaten "girmiş" sayılır ve tam görünür çizilir. */
+@keyframes ef-rise {
+  from { opacity: 0; translate: 0 28px; scale: 0.985; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes ef-row {
+  from { opacity: 0; translate: 0 10px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes ef-sweep {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    main .glass:not([role="dialog"] .glass, [aria-modal] .glass, [data-no-reveal], [data-no-reveal] .glass) {
+      animation: ef-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0px entry 220px;
+    }
+    /* Uzun tabloların satırları tek tek, ekrana girdikçe. */
+    [data-reveal-rows] > * {
+      animation: ef-row linear both;
+      animation-timeline: view();
+      animation-range: entry 0px entry 90px;
+    }
+    /* Bölüm başlığının altındaki ince çizgi okunurken çizilir. */
+    [data-sweep] {
+      animation: ef-sweep linear both;
+      animation-timeline: view();
+      animation-range: entry 10% cover 40%;
+    }
+  }
+}
+
+/* ── 5. Üst çubukta sayfa ilerlemesi ─────────────────────────────
+   Menünün alt kenarında kaydırmayla dolan saç teli çizgi. */
+.topnav { position: sticky; }
+.topnav::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .topnav::after {
+      animation: ef-progress linear both;
+      animation-timeline: scroll(root block);
+    }
+  }
+}
+@keyframes ef-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* Etkin menü ögesinin zemini ayrı bir katman: sayfa değişince
+   `view-transition-name: nav-pill` sayesinde eski ögeden yenisine kayar. */
+.topnav-link { position: relative; isolation: isolate; }
+.topnav-link[data-active] { background: transparent; border-color: transparent; }
+.topnav-pill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--accent) 12%, var(--panel));
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--border));
+  box-shadow: 0 6px 18px -10px color-mix(in oklab, var(--accent) 60%, transparent);
+  view-transition-name: nav-pill;
+}
+.mobile-nav-pill {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 28px;
+  height: 3px;
+  margin-left: -14px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 12px color-mix(in oklab, var(--accent) 70%, transparent);
+  view-transition-name: mobile-nav-pill;
+}
+
+/* ── 6. Sayfa geçişleri (React <ViewTransition>, app/(app)/template.tsx) ──
+   Menü sırasında ileri giden sayfa sağdan, geri giden soldan gelir; menü
+   ve alt çubuk yerinde durur, etkin menü zemini kayar. */
+::view-transition-group(site-header),
+::view-transition-group(mobile-nav) {
+  animation: none;
+  z-index: 100;
+}
+::view-transition-old(site-header),
+::view-transition-old(mobile-nav) { display: none; }
+::view-transition-new(site-header),
+::view-transition-new(mobile-nav) { animation: none; }
+::view-transition-group(nav-pill),
+::view-transition-group(mobile-nav-pill) {
+  z-index: 101;
+  animation-duration: 420ms;
+  animation-timing-function: cubic-bezier(0.34, 1.3, 0.64, 1);
+}
+
+::view-transition-old(.nav-forward) {
+  --slide-offset: -48px;
+  animation: 160ms var(--ease-in) both ef-vt-fade reverse, 380ms var(--ease) both ef-vt-slide reverse;
+}
+::view-transition-new(.nav-forward) {
+  --slide-offset: 48px;
+  animation: 240ms var(--ease-out) 120ms both ef-vt-fade, 420ms var(--ease) both ef-vt-slide;
+}
+::view-transition-old(.nav-back) {
+  --slide-offset: 48px;
+  animation: 160ms var(--ease-in) both ef-vt-fade reverse, 380ms var(--ease) both ef-vt-slide reverse;
+}
+::view-transition-new(.nav-back) {
+  --slide-offset: -48px;
+  animation: 240ms var(--ease-out) 120ms both ef-vt-fade, 420ms var(--ease) both ef-vt-slide;
+}
+/* Menü dışı bağlantılar (kart, satır, oyuncu): derinliğe iniş — hafif
+   büyüyerek gelir, eskisi geri çekilir. */
+::view-transition-old(.page-deep) {
+  animation: 160ms var(--ease-in) both ef-vt-fade reverse, 300ms var(--ease) both ef-vt-recede;
+}
+::view-transition-new(.page-deep) {
+  animation: 260ms var(--ease-out) 100ms both ef-vt-fade, 420ms var(--ease) both ef-vt-arrive;
+}
+@keyframes ef-vt-fade {
+  from { opacity: 0; filter: blur(4px); }
+  to { opacity: 1; filter: blur(0); }
+}
+@keyframes ef-vt-slide {
+  from { translate: var(--slide-offset) 0; }
+  to { translate: 0 0; }
+}
+@keyframes ef-vt-recede {
+  to { scale: 0.985; }
+}
+@keyframes ef-vt-arrive {
+  from { translate: 0 18px; scale: 1.01; }
+  to { translate: 0 0; scale: 1; }
+}
+
+/* Tema değişimi: yeni tema tıklanan noktadan büyüyen bir daireyle açılır;
+   iki temanın karışımı olan ara gri hiç görünmez. */
+html.theme-switching::view-transition-old(root),
+html.theme-switching::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html.theme-switching::view-transition-new(root) {
+  animation: ef-theme-reveal 560ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+@keyframes ef-theme-reveal {
+  from { clip-path: circle(0 at var(--vt-x, 50%) var(--vt-y, 0)); }
+  to { clip-path: circle(150vmax at var(--vt-x, 50%) var(--vt-y, 0)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+}
+
+/* ── 7. Sayfa başlığı ────────────────────────────────────────────
+   `PageHeader` (components/craft/page-header.tsx): ikon karosu, başlık,
+   alt satır ve başlığın altından ışıkla çizilen saha çizgisi. */
+.page-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 18px;
+  margin-bottom: 22px;
+}
+.page-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--accent) 70%, transparent), var(--border) 38%, transparent 92%);
+  transform-origin: 0 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page-head::after { animation: ef-line-draw 900ms var(--ease) 120ms both; }
+  .page-head-title { animation: ef-title-in 620ms var(--ease) both; }
+  .page-head-sub { animation: ef-title-in 620ms var(--ease) 90ms both; }
+  .page-head-icon { animation: ef-icon-in 700ms var(--ease-spring) both; }
+}
+@keyframes ef-line-draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes ef-title-in {
+  from { opacity: 0; translate: 0 10px; clip-path: inset(0 0 100% 0); }
+  to { opacity: 1; translate: 0 0; clip-path: inset(0 0 -20% 0); }
+}
+@keyframes ef-icon-in {
+  from { opacity: 0; scale: 0.6; rotate: -12deg; }
+  to { opacity: 1; scale: 1; rotate: 0deg; }
+}
+.page-head-icon {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--tone, var(--accent));
+  background:
+    radial-gradient(120% 120% at 30% 0%, color-mix(in oklab, var(--tone, var(--accent)) 30%, transparent), transparent 70%),
+    color-mix(in oklab, var(--tone, var(--accent)) 10%, var(--panel));
+  border: 1px solid color-mix(in oklab, var(--tone, var(--accent)) 32%, var(--border));
+  box-shadow: 0 10px 28px -14px color-mix(in oklab, var(--tone, var(--accent)) 80%, transparent), var(--shadow-inset);
+}
+.page-head-title {
+  margin: 0;
+  font-weight: 800;
+  font-size: clamp(26px, 3.2vw, 38px);
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  text-wrap: balance;
+}
+.page-head-sub {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.page-head-right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .page-head { gap: 12px; flex-wrap: wrap; }
+  .page-head-icon { width: 40px; height: 40px; border-radius: 12px; }
+  .page-head-right { margin-left: 0; width: 100%; }
+}
+
+/* ── 8. Satır izi ────────────────────────────────────────────────
+   Tablo satırının üstüne gelince soldan accent bir iz çizilir. */
+.row-sweep { position: relative; }
+.row-sweep::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 18%;
+  bottom: 18%;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: scaleY(0);
+  transition: transform 260ms var(--ease);
+  pointer-events: none;
+}
+.row-sweep:hover::before,
+.row-sweep:focus-visible::before { transform: scaleY(1); }
+
+/* ── 9. Alt bilgi finali ─────────────────────────────────────────
+   Kenardan kenara dev "ELEVENFORGE" dış çizgisi; ekrana girdikçe soldan
+   sağa ışıkla dolar. Aralık `entry`e bağlı: sayfanın son öğesi `cover`ın
+   sonuna hiç ulaşmaz, yarım kalırdı. */
+.footer-final {
+  position: relative;
+  margin-top: 72px;
+  /* clip, hidden DEĞİL: hidden kaydırma kabı sayılır ve view() zaman
+     çizelgesini bu kaba bağlar — dolgu hiç ilerlemez. */
+  overflow: clip;
+  padding: 8px 16px 0;
+  user-select: none;
+}
+.footer-word {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.footer-word text {
+  font-family: var(--font-manrope);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+.footer-word .fw-stroke {
+  fill: none;
+  stroke: color-mix(in oklab, var(--text) 14%, transparent);
+  stroke-width: 1;
+}
+.footer-word .fw-fill { fill: url(#fw-grad); }
+.footer-final .fw-fill-wrap { clip-path: inset(0 0 0 0); }
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .footer-final .fw-fill-wrap {
+      animation: ef-sweep linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 90%;
+    }
+  }
+}
+.footer-final::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 40%;
+  background: linear-gradient(180deg, transparent, var(--bg));
+  pointer-events: none;
+}
+
+/* ── 10. Küçük yardımcılar ───────────────────────────────────────── */
+/* Ritimli nabız — canlı/sonraki maç noktaları. */
+.live-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone, var(--emerald));
+  flex: none;
+}
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid var(--tone, var(--emerald));
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .live-dot::after { animation: ef-ping 1.8s var(--ease-out) infinite; }
+}
+@keyframes ef-ping {
+  0% { opacity: 0.8; transform: scale(0.6); }
+  100% { opacity: 0; transform: scale(1.8); }
+}
+
+/* Işıklı kenar: kahraman kartların üst kenarında gezinen ince ışık. */
+.edge-lit { position: relative; }
+.edge-lit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(115deg, transparent 20%, color-mix(in oklab, var(--accent) 65%, transparent) 42%, color-mix(in oklab, var(--accent-2) 55%, transparent) 58%, transparent 80%) 0 0 / 220% 100%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+  opacity: 0.8;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .edge-lit::before { animation: ef-edge 7s linear infinite; }
+}
+@keyframes ef-edge {
+  from { background-position: 110% 0; }
+  to { background-position: -110% 0; }
+}
+
+/* Saha dokusu: biçilmiş çim şeritleri (taktik tahtası, maç kahramanı). */
+.turf {
+  background-color: color-mix(in oklab, #0f5132 26%, var(--bg));
+  background-image:
+    repeating-linear-gradient(180deg, color-mix(in oklab, #fff 3.2%, transparent) 0 8.33%, transparent 8.33% 16.66%),
+    radial-gradient(80% 60% at 50% 0%, color-mix(in oklab, #fff 7%, transparent), transparent 70%),
+    radial-gradient(90% 70% at 50% 110%, rgba(0, 0, 0, 0.35), transparent 70%);
+}
+[data-theme="light"] .turf {
+  background-color: #2f7d4f;
+}
+
+/* ── 11. Pano: maç günü afişi ────────────────────────────────── */
+.matchday-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(520px 340px at 0% 40%, color-mix(in oklab, var(--home) 30%, transparent), transparent 70%),
+    radial-gradient(520px 340px at 72% 60%, color-mix(in oklab, var(--away) 22%, transparent), transparent 70%),
+    radial-gradient(700px 260px at 50% -20%, color-mix(in oklab, var(--accent) 14%, transparent), transparent 70%);
+}
+.matchday-lines {
+  position: absolute;
+  inset: 0;
+  width: 62%;
+  height: 100%;
+  fill: none;
+  stroke: color-mix(in oklab, var(--text) 9%, transparent);
+  stroke-width: 1.2;
+  -webkit-mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+.matchday-lines .dot { fill: color-mix(in oklab, var(--text) 18%, transparent); stroke: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .matchday-lines circle:not(.dot),
+  .matchday-lines line,
+  .matchday-lines rect,
+  .matchday-lines path {
+    stroke-dasharray: 1200;
+    stroke-dashoffset: 1200;
+    animation: ef-draw 2.2s var(--ease) 200ms forwards;
+  }
+}
+@keyframes ef-draw { to { stroke-dashoffset: 0; } }
+
+.hero-versus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  max-width: 560px;
+}
+.hero-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  min-width: 0;
+}
+.hero-crest {
+  position: relative;
+  display: inline-flex;
+  border-radius: 50%;
+}
+.hero-crest::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklab, var(--text) 12%, transparent);
+  -webkit-mask: conic-gradient(#000 0 70%, transparent 70%);
+  mask: conic-gradient(#000 0 70%, transparent 70%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero-crest { animation: ef-crest-in 800ms var(--ease-spring) both; }
+  .hero-crest-away { animation-delay: 120ms; }
+  .hero-crest::after { animation: spin 14s linear infinite; }
+  .hero-crest-away::after { animation-direction: reverse; }
+  .hero-vs-word { animation: ef-vs-in 900ms var(--ease) 260ms both; }
+}
+@keyframes ef-crest-in {
+  from { opacity: 0; scale: 0.7; translate: 0 10px; }
+  to { opacity: 1; scale: 1; translate: 0 0; }
+}
+@keyframes ef-vs-in {
+  from { opacity: 0; letter-spacing: 0.4em; filter: blur(6px); }
+  to { opacity: 1; letter-spacing: -0.02em; filter: blur(0); }
+}
+.hero-club {
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.hero-vs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 130px;
+}
+.hero-vs-word {
+  font-weight: 800;
+  font-size: 44px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: transparent;
+  -webkit-text-stroke: 1.2px color-mix(in oklab, var(--text) 45%, transparent);
+}
+.hero-week {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+.season-ticks {
+  display: grid;
+  grid-auto-flow: column;
+  gap: 3px;
+  width: min(100%, 280px);
+}
+.season-ticks > span {
+  height: 14px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--text) 10%, transparent);
+}
+.season-ticks > span[data-state="done"] {
+  background: color-mix(in oklab, var(--accent) 70%, var(--accent-2));
+}
+.season-ticks > span[data-state="now"] {
+  background: var(--accent-2);
+  box-shadow: 0 0 10px color-mix(in oklab, var(--accent-2) 70%, transparent);
+  height: 20px;
+  margin-top: -3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .season-ticks > span {
+    animation: ef-tick 500ms var(--ease) both;
+    animation-delay: calc(var(--i) * 18ms + 200ms);
+  }
+  .season-ticks > span[data-state="now"] {
+    animation: ef-tick 500ms var(--ease) both, pulse-accent 1.6s ease-in-out 1.2s infinite;
+    animation-delay: calc(var(--i) * 18ms + 200ms), 1.2s;
+  }
+}
+@keyframes ef-tick {
+  from { opacity: 0; transform: scaleY(0.2); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+@media (max-width: 760px) {
+  [data-hero-grid] { grid-template-columns: 1fr !important; padding: 22px 18px !important; gap: 22px !important; }
+  .hero-vs-word { font-size: 34px; }
+  .hero-club { font-size: 14px; }
+  .matchday-lines { width: 100%; }
+}
+
+/* ── 12. Puan tablosu: kürsü ve bölge rayları ─────────────────── */
+.podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.podium-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 22px 16px 18px;
+  border-radius: 18px;
+  text-decoration: none;
+  color: var(--text);
+  text-align: center;
+  overflow: clip;
+  isolation: isolate;
+  background:
+    radial-gradient(120% 80% at 50% -10%, color-mix(in oklab, var(--club) 34%, transparent), transparent 70%),
+    var(--panel);
+  border: 1px solid color-mix(in oklab, var(--club) 26%, var(--border));
+  box-shadow: var(--shadow-md), var(--shadow-inset);
+  transition: transform var(--t) var(--ease), box-shadow var(--t) var(--ease), border-color var(--t) var(--ease);
+}
+.podium-step:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in oklab, var(--club) 50%, var(--border));
+  box-shadow: var(--shadow-lg), 0 18px 40px -22px var(--club);
+}
+.podium-step[data-place="1"] { padding-top: 34px; padding-bottom: 26px; }
+.podium-step[data-place="1"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent);
+}
+.podium-rank {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  font-size: 64px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.06em;
+  color: transparent;
+  -webkit-text-stroke: 1px color-mix(in oklab, var(--text) 16%, transparent);
+  z-index: -1;
+}
+.podium-step[data-place="1"] .podium-rank { -webkit-text-stroke-color: color-mix(in oklab, var(--gold) 45%, transparent); font-size: 84px; }
+.podium-name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+.podium-pts { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; }
+.podium-pts small { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: 0; font-family: var(--font-manrope); }
+.podium-step[data-is-me] { outline: 1.5px solid color-mix(in oklab, var(--accent) 60%, transparent); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .podium-step { animation: ef-podium 760ms var(--ease) both; }
+  .podium-step[data-place="1"] { animation-delay: 60ms; }
+  .podium-step[data-place="2"] { animation-delay: 160ms; }
+  .podium-step[data-place="3"] { animation-delay: 240ms; }
+}
+@keyframes ef-podium {
+  from { opacity: 0; translate: 0 26px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@media (max-width: 640px) {
+  .podium { gap: 8px; }
+  .podium-step { padding: 16px 8px 12px; border-radius: 14px; }
+  .podium-step[data-place="1"] { padding-top: 24px; }
+  .podium-name { font-size: 12.5px; }
+  .podium-pts { font-size: 20px; }
+  .podium-step .t-caption { display: none; }
+  .podium-rank { font-size: 44px !important; right: 8px; }
+}
+
+/* Bölge rayı: yükselme/ödül yeşil, düşme kırmızı — satırın sol kenarında. */
+.standings-row[data-zone]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--emerald);
+  opacity: 0.85;
+}
+.standings-row[data-zone="down"]::after { background: var(--danger); }

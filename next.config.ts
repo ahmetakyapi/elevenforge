@@ -70,6 +70,15 @@ const nextConfig: NextConfig = {
    */
   serverExternalPackages: ["@electric-sql/pglite"],
 
+  /**
+   * React <ViewTransition> ile gezinme geçişleri (app/(app)/template.tsx,
+   * app/craft.css § 6). Desteklemeyen tarayıcıda sayfa yalnızca anında
+   * değişir; hiçbir şey bozulmaz.
+   */
+  experimental: {
+    viewTransition: true,
+  },
+
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

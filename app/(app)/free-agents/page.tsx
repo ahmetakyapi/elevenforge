@@ -1,4 +1,5 @@
 import { LiveRefresh } from "@/components/dashboard-auto-refresh";
+import { PageHeader } from "@/components/craft/page-header";
 import { UserPlus, UserX } from "lucide-react";
 import { requireLeagueContext } from "@/lib/session";
 import { loadFreeAgents } from "@/lib/queries/free-agents";
@@ -15,31 +16,17 @@ export default async function FreeAgentsPage() {
   return (
     <div style={{ maxWidth: 1100, margin: "0 auto", padding: "20px 28px 60px" }}>
       <LiveRefresh intervalMs={45000} />
-      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 24 }}>
-        <div
-          style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            background: "color-mix(in oklab, var(--emerald) 22%, transparent)",
-            color: "var(--emerald)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <UserPlus size={22} strokeWidth={1.6} />
-        </div>
-        <div>
-          <h1 className="t-h1">
-            Serbest Oyuncular
-          </h1>
-          <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
+      <PageHeader
+        tone="var(--emerald)"
+        icon={<UserPlus size={24} strokeWidth={1.6} />}
+        title={<>Serbest Oyuncular</>}
+        sub={
+          <>
             Kulübü olmayan oyuncular havuzda — transfer ücreti yok, sadece
             piyasa değerinin %40&apos;ı imzalama bonusu. Bütçen: €{(balanceEur / 1_000_000).toFixed(1)}M
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {agents.length === 0 ? (
         <GlassCard pad={0} hover={false} className="glass-hero">

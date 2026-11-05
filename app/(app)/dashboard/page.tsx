@@ -27,6 +27,8 @@ import { LiveRefresh } from "@/components/dashboard-auto-refresh";
 import type { BoardGoal } from "@/lib/jobs/board";
 import { SPONSORS } from "@/lib/sponsors";
 import { loadClubAchievements } from "@/lib/queries/achievements";
+import { RollingNumber } from "@/components/ui/rolling-number";
+import { MatchdayBackdrop, SeasonTicks } from "./matchday-art";
 
 export const dynamic = "force-dynamic";
 
@@ -104,33 +106,31 @@ export default async function DashboardPage() {
         <StreakBanner streak={d.streak} />
       </div>
 
-      {/* Hero: next match + play button */}
+      {/* Hero: matchday poster — the two clubs' own colours light the card
+          from either side, the pitch's halfway line and centre circle sit
+          behind the crests, and the season runs as a row of weeks. */}
       <GlassCard
         pad={0}
         hover={false}
-        className="glass-hero"
+        className="glass-hero edge-lit"
         style={{ overflow: "hidden", position: "relative" }}
       >
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "none",
-            background:
-              "radial-gradient(700px 320px at 15% 0%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 60%), radial-gradient(700px 320px at 100% 100%, color-mix(in oklab, var(--accent-2) 16%, transparent), transparent 60%)",
-          }}
+        <MatchdayBackdrop
+          home={d.nextFixture ? d.crestLookup[d.nextFixture.homeClubId]?.color : undefined}
+          away={d.nextFixture ? d.crestLookup[d.nextFixture.awayClubId]?.color : undefined}
         />
         <div
+          data-hero-grid
           style={{
             position: "relative",
-            padding: 32,
+            padding: "30px 32px",
             display: "grid",
-            gridTemplateColumns: "1.2fr 1fr",
+            gridTemplateColumns: "minmax(0, 1.5fr) minmax(0, 1fr)",
             gap: 32,
             alignItems: "center",
           }}
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 20, minWidth: 0 }}>
             <div
               style={{
                 display: "flex",
@@ -140,15 +140,7 @@ export default async function DashboardPage() {
               }}
             >
               <span className="chip chip-success">
-                <span
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: "50%",
-                    background: "var(--emerald)",
-                    animation: "pulse-accent 2s ease-in-out infinite",
-                  }}
-                />
+                <span className="live-dot" aria-hidden style={{ width: 6, height: 6 }} />
                 {d.nextFixture ? "Sonraki Maç" : "Maç Yok"}
                 {d.nextFixture
                   ? " · " +
@@ -164,78 +156,35 @@ export default async function DashboardPage() {
               )}
             </div>
             {d.nextFixture && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 22,
-                  marginTop: 2,
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: 10,
-                    minWidth: 88,
-                  }}
-                >
-                  <Crest
-                    clubId={d.nextFixture.homeClubId}
-                    size={72}
-                    club={d.crestLookup[d.nextFixture.homeClubId]}
-                  />
-                  <span className="t-h4" style={{ textAlign: "center" }}>
-                    {d.nextFixture.homeClubShort}
+              <div className="hero-versus">
+                <div className="hero-side">
+                  <span className="hero-crest">
+                    <Crest
+                      clubId={d.nextFixture.homeClubId}
+                      size={84}
+                      club={d.crestLookup[d.nextFixture.homeClubId]}
+                    />
+                  </span>
+                  <span className="hero-club">{d.nextFixture.homeClubName}</span>
+                  <span className="t-caption">Ev Sahibi</span>
+                </div>
+                <div className="hero-vs" aria-label="karşı">
+                  <span className="hero-vs-word" aria-hidden>VS</span>
+                  <span className="t-caption" style={{ textAlign: "center" }}>
+                    {d.nextFixture.venue}
                   </span>
                 </div>
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: 4,
-                  }}
-                >
-                  <span
-                    className="t-mono"
-                    style={{
-                      fontSize: 32,
-                      fontWeight: 700,
-                      color: "var(--muted-2)",
-                      letterSpacing: "-0.04em",
-                    }}
-                  >
-                    vs
+                <div className="hero-side">
+                  <span className="hero-crest hero-crest-away">
+                    <Crest
+                      clubId={d.nextFixture.awayClubId}
+                      size={84}
+                      club={d.crestLookup[d.nextFixture.awayClubId]}
+                    />
                   </span>
-                  <span className="t-label" style={{ color: "var(--muted)" }}>
-                    {d.nextFixture.isHome ? "Ev Sahibi" : "Deplasman"}
-                  </span>
+                  <span className="hero-club">{d.nextFixture.awayClubName}</span>
+                  <span className="t-caption">Deplasman</span>
                 </div>
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: 10,
-                    minWidth: 88,
-                  }}
-                >
-                  <Crest
-                    clubId={d.nextFixture.awayClubId}
-                    size={72}
-                    club={d.crestLookup[d.nextFixture.awayClubId]}
-                  />
-                  <span className="t-h4" style={{ textAlign: "center" }}>
-                    {d.nextFixture.awayClubShort}
-                  </span>
-                </div>
-              </div>
-            )}
-            {d.nextFixture && (
-              <div className="t-small" style={{ color: "var(--muted)" }}>
-                {d.nextFixture.venue}
               </div>
             )}
             {d.nextFixture && d.nextFixture.opponentForm.length > 0 && (
@@ -322,34 +271,28 @@ export default async function DashboardPage() {
                 )}
             </div>
           </div>
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 8,
-              padding: "4px 0",
-            }}
-          >
-            <span className="t-label">
-              Lig Haftası
-            </span>
+          <div className="hero-week">
+            <span className="t-label">Lig Haftası</span>
             <div
               className="t-mono"
               data-big-stat
               style={{
-                fontSize: 72,
+                fontSize: 76,
                 fontWeight: 800,
-                letterSpacing: "-0.04em",
+                letterSpacing: "-0.05em",
                 lineHeight: 1,
                 color: "var(--text)",
               }}
             >
-              {d.leagueInfo.weekNumber}
-              <span style={{ color: "var(--muted-2)", fontSize: 40, fontWeight: 600 }}>
+              <RollingNumber value={String(d.leagueInfo.weekNumber)} />
+              <span style={{ color: "var(--muted-2)", fontSize: 38, fontWeight: 600 }}>
                 /{d.leagueInfo.seasonLength}
               </span>
             </div>
+            <SeasonTicks
+              week={d.leagueInfo.weekNumber}
+              length={d.leagueInfo.seasonLength}
+            />
             <div className="t-small" style={{ color: "var(--muted)" }}>
               Sezon {d.leagueInfo.seasonNumber}
             </div>

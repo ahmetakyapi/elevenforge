@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageHeader } from "@/components/craft/page-header";
 import { BarChart2, Goal, Hand, Star, Square, ShieldCheck } from "lucide-react";
 import { requireLeagueContext } from "@/lib/session";
 import { loadLeagueStats, type StatsRow } from "@/lib/queries/stats";
@@ -18,31 +19,17 @@ export default async function StatsPage() {
 
   return (
     <div style={{ maxWidth: 1300, margin: "0 auto", padding: "20px 28px 60px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 24 }}>
-        <div
-          style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            background: "color-mix(in oklab, var(--accent) 22%, transparent)",
-            color: "var(--accent)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <BarChart2 size={22} strokeWidth={1.6} />
-        </div>
-        <div>
-          <h1 className="t-h1">
-            Lig Sıralamaları
-          </h1>
-          <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
+      <PageHeader
+        tone="var(--accent)"
+        icon={<BarChart2 size={24} strokeWidth={1.6} />}
+        title={<>Lig Sıralamaları</>}
+        sub={
+          <>
             Sezon {ctx.league.seasonNumber} · Hafta {ctx.league.weekNumber} ·
             Toplam {s.totalGoals} gol · {s.totalCards} kart
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {(s.goldenBoot || s.playmaker) && (
         <div

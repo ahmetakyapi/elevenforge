@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./craft.css";
 
 /* ───────────────────────────────────────────────────────────
    ElevenForge Design Tokens
@@ -274,15 +275,17 @@ body {
    glass metaphor without heavy drop shadow. Hover state lifts + grows
    the highlight so the card feels like it's breathing. */
 .glass {
-  background: var(--panel);
+  background:
+    radial-gradient(520px circle at var(--mx, 50%) var(--my, -40%), color-mix(in oklab, var(--accent) var(--spot-a, 0%), transparent), transparent 62%),
+    var(--panel);
   border: 1px solid var(--border);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-inset);
-  transition: background var(--t) var(--ease), border-color var(--t) var(--ease), transform var(--t) var(--ease), box-shadow var(--t) var(--ease);
+  transition: background-color var(--t) var(--ease), border-color var(--t) var(--ease), transform var(--t) var(--ease), box-shadow var(--t) var(--ease), --spot-a 420ms var(--ease);
 }
-.glass:hover { background: var(--panel-2); border-color: var(--border-strong); }
+.glass:hover { background-color: var(--panel-2); border-color: var(--border-strong); }
 .glass-hover:hover { transform: translateY(-1px); box-shadow: var(--shadow-md), var(--shadow-inset); }
 
 /* Elevation variants */

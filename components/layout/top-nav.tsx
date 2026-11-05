@@ -11,7 +11,7 @@ import { MobileDrawer } from "./mobile-drawer";
 import { signOutAction } from "@/app/(app)/session-actions";
 import { NavOverflow } from "./nav-overflow";
 import { ThemeToggle } from "@/components/tweaks/theme-toggle";
-import { NAV_MAIN, isActivePath } from "./nav-items";
+import { NAV_MAIN, isActivePath, navTransition } from "./nav-items";
 
 export function TopNav({
   owned,
@@ -43,7 +43,9 @@ export function TopNav({
 
   return (
     <header
+      className="topnav"
       style={{
+        viewTransitionName: "site-header",
         position: "sticky",
         top: 0,
         zIndex: 40,
@@ -92,10 +94,12 @@ export function TopNav({
               <Link
                 key={href}
                 href={href}
+                transitionTypes={navTransition(pathname, href)}
                 aria-current={active ? "page" : undefined}
                 className={`topnav-link${tier === 2 ? " topnav-tier-2" : ""}`}
                 data-active={active || undefined}
               >
+                {active && <span className="topnav-pill" aria-hidden />}
                 <Icon className="topnav-link-icon" size={14} strokeWidth={1.6} aria-hidden />
                 {label}
               </Link>

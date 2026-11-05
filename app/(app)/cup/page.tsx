@@ -1,4 +1,5 @@
 import { LiveRefresh } from "@/components/dashboard-auto-refresh";
+import { PageHeader } from "@/components/craft/page-header";
 import { Trophy } from "lucide-react";
 import { Crest } from "@/components/ui/primitives";
 import { requireLeagueContext } from "@/lib/session";
@@ -28,30 +29,16 @@ export default async function CupPage() {
       }}
     >
       <LiveRefresh intervalMs={60_000} />
-      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 24 }}>
-        <div
-          style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            background: "color-mix(in oklab, var(--gold) 22%, transparent)",
-            color: "var(--gold)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Trophy size={22} strokeWidth={1.6} />
-        </div>
-        <div>
-          <h1 className="t-h1">
-            Sezon {season} Kupası
-          </h1>
-          <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
+      <PageHeader
+        tone="var(--gold)"
+        icon={<Trophy size={24} strokeWidth={1.6} />}
+        title={<>Sezon {season} Kupası</>}
+        sub={
+          <>
             Tek-eleme, 16 takım. Beraberlik halinde uzatma + penaltı (otomatik).
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {ties.length === 0 ? (
         <div

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { navTransition } from "./nav-items";
 import {
   ArrowLeftRight,
   Home,
@@ -34,6 +35,7 @@ export function MobileBottomNav() {
       className="mobile-only"
       aria-label="Ana Menü"
       style={{
+        viewTransitionName: "mobile-nav",
         position: "fixed",
         bottom: 0,
         left: 0,
@@ -54,8 +56,10 @@ export function MobileBottomNav() {
           <Link
             key={href}
             href={href}
+            transitionTypes={navTransition(pathname, href, ITEMS)}
             aria-current={active ? "page" : undefined}
             style={{
+              position: "relative",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
@@ -69,6 +73,7 @@ export function MobileBottomNav() {
               transition: "color var(--t) var(--ease)",
             }}
           >
+            {active && <span className="mobile-nav-pill" aria-hidden />}
             <Icon size={18} strokeWidth={1.6} aria-hidden />
             <span>{label}</span>
           </Link>
