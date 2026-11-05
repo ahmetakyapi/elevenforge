@@ -90,8 +90,9 @@ export default function RegisterPage() {
             onSubmit={handleSubmit}
             style={{
               maxWidth: 360,
-              marginLeft: "auto",
-              marginRight: 0,
+              // Centred in the card: pinned right, it left a dead strip
+              // the width of the form on the card's left.
+              marginInline: "auto",
               width: "100%",
             }}
           >
