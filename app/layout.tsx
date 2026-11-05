@@ -1,6 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { Manrope, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+// After globals: the craft layer restates a few base rules (nav pill, glass
+// light) and has to win on source order. Imported here, not via CSS @import —
+// Turbopack kept serving a stale bundle without the @import'ed file.
+import "./craft.css";
 
 const manrope = Manrope({
   variable: "--font-manrope",
