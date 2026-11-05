@@ -1,3 +1,4 @@
+import { AttrRadar } from "./attr-radar";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ChevronRight } from "lucide-react";
@@ -140,10 +141,21 @@ export default async function PlayerDetailPage({
           <h1 style={{ fontSize: 32, fontWeight: 700 }}>{p.name}</h1>
           <div style={{ fontSize: 13, color: "var(--muted)" }}>
             {p.clubName && (
-              <>
-                {" · "}
-                <span style={{ color: p.clubColor ?? "var(--text)" }}>{p.clubName}</span>
-              </>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7, color: "var(--text-2)" }}>
+                {/* The club colour as a dot, not as the text colour: a navy
+                    club printed its name navy-on-navy (Fenerbahçe, 1.6:1). */}
+                <span
+                  aria-hidden
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: p.clubColor ?? "var(--muted)",
+                    boxShadow: "0 0 0 2px color-mix(in oklab, var(--text) 18%, transparent)",
+                  }}
+                />
+                {p.clubName}
+              </span>
             )}
           </div>
         </div>
@@ -211,13 +223,20 @@ export default async function PlayerDetailPage({
           marginBottom: 18,
         }}
       >
-        <span className="t-label">Atribüler</span>
+        <span className="t-label">Özellikler</span>
+        <div className="attr-layout">
+        <AttrRadar
+          tone={POS_TINT[p.position]}
+          labels={["Hız", "Şut", "Pas", "Savunma", "Fizik", p.position === "GK" ? "Kaleci" : "Refleks"]}
+          values={[p.pace, p.shooting, p.passing, p.defending, p.physical, p.goalkeeping]}
+        />
         <div
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(3, 1fr)",
             gap: 12,
             marginTop: 12,
+            alignContent: "center",
           }}
         >
           <AttrBar label="Hız" value={p.pace} />
@@ -229,6 +248,7 @@ export default async function PlayerDetailPage({
             label={p.position === "GK" ? "Kaleci" : "Refleks"}
             value={p.goalkeeping}
           />
+        </div>
         </div>
       </div>
 

@@ -981,3 +981,23 @@ html.theme-switching::view-transition-new(root) {
   background: linear-gradient(180deg, transparent, rgba(4, 7, 13, 0.85));
 }
 [data-theme="light"] .auth-pitch-copy { color: #fff; }
+
+/* ── 18. Oyuncu: özellik radarı ──────────────────────────────── */
+.attr-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: center; }
+@media (max-width: 640px) { .attr-layout { grid-template-columns: 1fr; justify-items: center; } .attr-layout > div { width: 100%; } }
+.attr-radar { width: 100%; max-width: 220px; overflow: visible; }
+.ar-ring { fill: none; stroke: color-mix(in oklab, var(--text) 10%, transparent); stroke-width: 1; }
+.ar-spoke { stroke: color-mix(in oklab, var(--text) 8%, transparent); stroke-width: 1; }
+.ar-shape {
+  fill: color-mix(in oklab, var(--tone) 26%, transparent);
+  stroke: var(--tone);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+}
+.ar-label { font-size: 10px; font-weight: 600; fill: var(--muted); font-family: var(--font-manrope); }
+@media (prefers-reduced-motion: no-preference) {
+  .ar-shape { animation: ef-radar 900ms var(--ease-spring) 200ms both; }
+}
+@keyframes ef-radar { from { scale: 0.1; opacity: 0; } to { scale: 1; opacity: 1; } }
