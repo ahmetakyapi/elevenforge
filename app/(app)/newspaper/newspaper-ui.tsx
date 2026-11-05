@@ -84,7 +84,9 @@ export default function NewspaperUi({ paper }: { paper: NewspaperData }) {
           color: INK,
           fontFamily: SERIF,
           borderRadius: 10,
-          overflow: "hidden",
+          // clip, not hidden: a hidden box is a scroll container and the
+          // sections' scroll-linked rise (craft.css § 19) would bind to it.
+          overflow: "clip",
           boxShadow: "0 30px 70px -24px rgba(0,0,0,0.55)",
           border: "1px solid rgba(0,0,0,0.25)",
         }}
@@ -638,6 +640,7 @@ function LeadStory({ paper }: { paper: NonNullable<NewspaperData> }) {
   return (
     <div style={{ paddingTop: 24 }}>
       <h2
+        className="np-headline"
         style={{
           margin: 0,
           fontFamily: "var(--font-manrope)",
@@ -1139,7 +1142,7 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section style={{ marginTop: 34 }}>
+    <section className="np-section" style={{ marginTop: 34 }}>
       <div
         style={{
           marginBottom: 14,
