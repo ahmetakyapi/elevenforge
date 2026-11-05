@@ -1021,3 +1021,17 @@ html.theme-switching::view-transition-new(root) {
     }
   }
 }
+
+/* ── 20. Açık tema ayarları ──────────────────────────────────── */
+/* Saha her temada koyu çim: üstündeki renkler (mevki uyumu, OVR) koyu
+   temanın parlak tonlarını kullanmalı; açık temanın koyu yeşili yeşil
+   çimin üstünde kayboluyordu. */
+.tactic-turf {
+  --emerald: #34d399;
+  --cyan: #22d3ee;
+  --warn: #fbbf24;
+  --danger: #f87171;
+}
+[data-theme="light"] .tactic-turf { background-color: #17553a; }
+[data-theme="light"] .footer-final { opacity: 0.55; }
+[data-theme="light"] .footer-word .fw-stroke { stroke: color-mix(in oklab, var(--text) 18%, transparent); }
