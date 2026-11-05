@@ -896,3 +896,26 @@ html.theme-switching::view-transition-new(root) {
   .trophy-stage { position: relative; top: 0; left: 0; translate: none; margin: 8px 0 16px; }
   .trophy-art { width: 80px; }
 }
+
+/* ── 16. Finans: kasa seyri ──────────────────────────────────── */
+.balance-trend { padding: 16px 18px 14px; margin-bottom: 22px; }
+.balance-trend-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.balance-trend-delta { margin-left: auto; font-weight: 700; font-size: 14px; color: var(--tone); }
+.balance-trend-plot { position: relative; height: 120px; }
+.balance-trend-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.bt-area { fill: color-mix(in oklab, var(--tone) 14%, transparent); }
+.bt-line { fill: none; stroke: var(--tone); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.bt-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone) 22%, transparent);
+}
+.bt-axis { position: absolute; left: 0; font-size: 11px; color: var(--muted-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .balance-trend-plot svg { animation: ef-sweep 1.4s var(--ease) 200ms both; }
+  .bt-dot { animation: ef-crest-in 600ms var(--ease-spring) 1.4s both; }
+}

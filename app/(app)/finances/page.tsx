@@ -1,5 +1,7 @@
 import { ArrowDownRight, ArrowUpRight, Wallet } from "lucide-react";
 import { PageHeader } from "@/components/craft/page-header";
+import { BalanceTrend } from "./balance-trend";
+import { RollingNumber } from "@/components/ui/rolling-number";
 import { LiveRefresh } from "@/components/dashboard-auto-refresh";
 import { requireLeagueContext } from "@/lib/session";
 import { loadFinances, type FinanceLine } from "@/lib/queries/finances";
@@ -64,7 +66,8 @@ export default async function FinancesPage() {
             [
               "Gider",
               fmtEUR(Math.abs(d.expenseEur)),
-              "var(--danger)",
+              // Nothing spent is not a loss: red for €0 read as an alarm.
+              d.expenseEur !== 0 ? "var(--danger)" : "var(--text-2)",
               "Son 30 gün",
             ],
             [
@@ -107,7 +110,7 @@ export default async function FinancesPage() {
                 letterSpacing: "-0.03em",
               }}
             >
-              {value}
+              <RollingNumber value={value} />
             </div>
             <span className="t-caption" style={{ fontSize: 12 }}>
               {hint}
@@ -115,6 +118,8 @@ export default async function FinancesPage() {
           </div>
         ))}
       </section>
+
+      <BalanceTrend entries={d.recent} />
 
       {d.empty ? (
         <div
