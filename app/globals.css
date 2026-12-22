@@ -278,8 +278,8 @@ body {
     radial-gradient(520px circle at var(--mx, 50%) var(--my, -40%), color-mix(in oklab, var(--accent) var(--spot-a, 0%), transparent), transparent 62%),
     var(--panel);
   border: 1px solid var(--border);
-  backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-inset);
   transition: background-color var(--t) var(--ease), border-color var(--t) var(--ease), transform var(--t) var(--ease), box-shadow var(--t) var(--ease), --spot-a 420ms var(--ease);
