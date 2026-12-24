@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { formatInZone } from "@/lib/match-time";
 import { clubs, fixtures, players } from "@/lib/schema";
@@ -20,7 +20,8 @@ export type MatchReplayData = {
   awayClubCity: string;
   awayClubCrest: CrestInfo;
   awayScore: number;
-  weekNumber: number;
+  /** "5. hafta" ya da "Kupa Çeyrek Finali". */
+  round: string;
   seasonNumber: number;
   playedAt: Date;
   /** Pre-formatted in the league timezone — see formatInZone. */
@@ -43,7 +44,17 @@ export type LineupPlayer = {
   x?: number;
   y?: number;
 };
-export type Lineup = { formation: string | null; starters: LineupPlayer[]; bench: LineupPlayer[] };
+/** Maça çıkılan taktik ayarları, 0-4; eski kayıtlarda yok. */
+export type MatchTactics = Record<
+  "mentality" | "pressing" | "tempo" | "defLine" | "passing" | "width" | "aggression",
+  number
+>;
+export type Lineup = {
+  formation: string | null;
+  starters: LineupPlayer[];
+  bench: LineupPlayer[];
+  tactics?: Partial<MatchTactics>;
+};
 
 /** Kayıtlı kadroyu okur; bozuk ya da eksik kayıt ekranı düşürmez. */
 function parseLineups(json: string | null): { home: Lineup; away: Lineup } | null {
@@ -56,19 +67,33 @@ function parseLineups(json: string | null): { home: Lineup; away: Lineup } | nul
             .filter((p) => typeof p?.id === "string" && typeof p.name === "string")
             .map((p) => ({ id: p.id, name: p.name, role: p.at ?? p.role ?? "", num: p.num, x: p.x, y: p.y }))
         : [];
-    const text = (v: unknown) => (typeof v === "string" ? v : null);
-    const home = { formation: text(raw.homeFormation), starters: list(raw.home), bench: list(raw.homeBench) };
-    const away = { formation: text(raw.awayFormation), starters: list(raw.away), bench: list(raw.awayBench) };
+    const side = (key: "home" | "away"): Lineup => {
+      const formation = raw[`${key}Formation`];
+      const tactics = raw[`${key}Tactics`];
+      return {
+        formation: typeof formation === "string" ? formation : null,
+        starters: list(raw[key]),
+        bench: list(raw[`${key}Bench`]),
+        tactics: tactics && typeof tactics === "object" ? tactics : undefined,
+      };
+    };
+    const [home, away] = [side("home"), side("away")];
     return home.starters.length && away.starters.length ? { home, away } : null;
   } catch {
     return null;
   }
 }
 
+/** Kupa maçı fikstürde bu kümeyle durur; lig sorguları onu dışarıda bırakır. */
+const CUP_DIVISION = 0;
+/** cup_fixtures.round sırasıyla. */
+const CUP_ROUND = ["Kupa Ön Elemesi", "Kupa Son 16 Turu", "Kupa Çeyrek Finali", "Kupa Yarı Finali", "Kupa Finali"];
+
 export async function loadLatestMatch(
   ctx: LeagueContext,
 ): Promise<MatchReplayData> {
-  // Prefer user's own last finished match; fall back to league's latest.
+  // Prefer user's own last finished match, cup ties included; fall back to
+  // the league's latest.
   const [mine] = await db
     .select()
     .from(fixtures)
@@ -95,6 +120,7 @@ export async function loadLatestMatch(
           and(
             eq(fixtures.leagueId, ctx.league.id),
             eq(fixtures.status, "finished"),
+            ne(fixtures.division, CUP_DIVISION),
           ),
         )
         .orderBy(desc(fixtures.playedAt))
@@ -103,16 +129,31 @@ export async function loadLatestMatch(
 
   if (!fixture || !fixture.commentaryJson || !fixture.statsJson) return null;
 
-  const [home, away] = await Promise.all([
-    db.select().from(clubs).where(eq(clubs.id, fixture.homeClubId)).limit(1),
-    db.select().from(clubs).where(eq(clubs.id, fixture.awayClubId)).limit(1),
-  ]);
-  if (!home[0] || !away[0]) return null;
-
   let events: MatchEvent[] = [];
   try {
     events = JSON.parse(fixture.commentaryJson) as MatchEvent[];
   } catch {}
+  // Olay kaydı oyuncuyu yalnız kimliğiyle tutuyor; gol ve kart listesi
+  // "Fenerbahçe" yerine golü atanın adını yazabilsin.
+  const ids = [
+    ...new Set(
+      events
+        .flatMap((e) => [e.scorerId, e.assisterId, e.cardPlayerId, e.playerId, e.inId])
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const [home, away, named] = await Promise.all([
+    db.select().from(clubs).where(eq(clubs.id, fixture.homeClubId)).limit(1),
+    db.select().from(clubs).where(eq(clubs.id, fixture.awayClubId)).limit(1),
+    ids.length
+      ? db
+          .select({ id: players.id, name: players.name })
+          .from(players)
+          .where(inArray(players.id, ids))
+      : [],
+  ]);
+  if (!home[0] || !away[0]) return null;
+
   let stats: MatchStats = {
     possessionHome: 50,
     possessionAway: 50,
@@ -151,22 +192,6 @@ export async function loadLatestMatch(
   stats.xgHome = num(stats.xgHome, 0);
   stats.xgAway = num(stats.xgAway, 0);
 
-  // Olay kaydı oyuncuyu yalnız kimliğiyle tutuyor; gol ve kart listesi
-  // "Fenerbahçe" yerine golü atanın adını yazabilsin.
-  const ids = [
-    ...new Set(
-      events
-        .flatMap((e) => [e.scorerId, e.assisterId, e.cardPlayerId, e.playerId, e.inId])
-        .filter((id): id is string => Boolean(id)),
-    ),
-  ];
-  const named = ids.length
-    ? await db
-        .select({ id: players.id, name: players.name })
-        .from(players)
-        .where(inArray(players.id, ids))
-    : [];
-
   const lineups = parseLineups(fixture.lineupsJson);
   // Kadro kaydı o günkü adı taşır; oyuncu satılsa da silinse de raporda kalır.
   const onSheet = lineups
@@ -193,7 +218,9 @@ export async function loadLatestMatch(
       short: away[0].shortName,
     },
     awayScore: fixture.awayScore ?? 0,
-    weekNumber: fixture.weekNumber,
+    round: fixture.division === CUP_DIVISION
+      ? (CUP_ROUND[stats.cupRound ?? -1] ?? "Kupa Maçı")
+      : `${fixture.weekNumber}. hafta`,
     seasonNumber: fixture.seasonNumber,
     playedAt: new Date(fixture.playedAt!),
     playedAtLabel: formatInZone(new Date(fixture.playedAt!), ctx.league.timeZone),
@@ -238,6 +265,7 @@ export async function loadNextFixturePreview(
       and(
         eq(fixtures.leagueId, ctx.league.id),
         eq(fixtures.status, "scheduled"),
+        ne(fixtures.division, CUP_DIVISION),
         or(
           eq(fixtures.homeClubId, ctx.club.id),
           eq(fixtures.awayClubId, ctx.club.id),

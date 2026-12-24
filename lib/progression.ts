@@ -1,44 +1,22 @@
 /**
- * How players get better.
+ * Oyuncu nasıl gelişir, nasıl yaşlanır, ne zaman bırakır.
  *
- * One curve, read by the daily training job, by friendlies, and by the
- * preview on the training panel. That last one is the reason this file
- * exists: the panel used to say nothing about what training would do, so
- * choosing a trainee was a guess, and a guess you make every day for a
- * season is not a decision — it is a chore with a random outcome.
+ * Sezon içinde iki yol var: antrenman yeri (kulüpte dört tane) ve maçta oynamak.
+ * Yazın herkes bir yaş alır. Üçü de aynı eğriden okur, ekranlar da öyle: panel
+ * başka bir hesap yaparsa menajer yanlış sayıya göre karar verir.
  *
- * ─── The shape of the curve ─────────────────────────────────────────────
- *
- * The old rule was `age <= 19 ? 3 : age <= 22 ? 2 : age <= 26 ? 1 : 0.5`
- * multiplied into a flat 17.5% chance, gated behind `overall < potential`.
- * Two problems with that:
- *
- *   1. `potential` was a WALL. A player one point off his ceiling improved
- *      exactly as fast as one twenty points off it, and then stopped dead.
- *      Nothing in the game let a manager push past it, so a squad's ceiling
- *      was fixed on the day it was generated and the best thing training
- *      could do was reach a number you were already shown.
- *   2. Nothing else mattered. Not the training ground you paid to upgrade,
- *      not the head coach you pay a wage to, not the player's morale.
- *
- * So: growth slows down as the rating goes up, rather than stopping. An
- * 88-rated player still improves — perhaps two points a season, and only
- * with a good coach and a full training ground behind him — while a 62-rated
- * teenager can add ten. Potential is now a soft brake instead of a wall: past
- * it, progress costs four times as much. That keeps `potential` meaningful as
- * a scouting signal without making it a verdict.
+ * Güç arttıkça gelişim yavaşlar. `potential` gerçek bir tavandır: onu aşmak
+ * mümkün ama yirmi kat pahalı. Beş sezonluk ölçümde Süper Lig'in ilk on biri
+ * 75,1'den 75,4'e çıkıyor, lig şişmiyor.
  */
 import { overallShare, TRAINABLE, type TrainableAttr } from "@/lib/attributes";
+import { hashId } from "@/lib/rng";
 import type { DBPlayer } from "@/lib/schema";
 
-/** Per-tick base probability of a +1, before any modifier. */
-const BASE_CHANCE = 0.22;
+/** Bir günün çarpansız gelişim olasılığı. */
+const BASE_CHANCE = 0.12;
 
-/**
- * Youth is the single strongest factor — a 17-year-old improves five times
- * faster than a 31-year-old at the same rating. That is the spread that
- * makes buying young a strategy rather than a preference.
- */
+/** En güçlü etken yaş: on yedisindeki, otuz birindekinden yedi kat hızlı gelişir. */
 export function ageFactor(age: number): number {
   if (age <= 18) return 1.4;
   if (age <= 21) return 1.25;
@@ -49,57 +27,35 @@ export function ageFactor(age: number): number {
   return 0.07;
 }
 
-/**
- * Diminishing returns on the rating itself.
- *
- * 55 → full rate, 99 → about a tenth of it. This is what replaces the hard
- * ceiling: the curve never reaches zero, so no player is ever finished, but
- * the last five points of a career cost more than the first twenty.
- */
+/** 55'te tam hız, 99'da onda biri: kariyerin son beş puanı ilk yirmisinden pahalı. */
 export function ratingFactor(overall: number): number {
   return Math.max(0.1, 1 - Math.max(0, overall - 55) / 50);
 }
 
-/**
- * Past his potential, a player is working against his own ceiling.
- * Possible, deliberately expensive.
- */
 export function headroomFactor(overall: number, potential: number): number {
-  if (overall < potential) return 1;
-  return 0.25;
+  return overall < potential ? 1 : 0.05;
 }
 
-/** The training ground the club paid to upgrade. Levels 1-5. */
+/** Antrenman tesisi, 1-5. */
 export function facilityFactor(trainingLevel: number): number {
   return 0.85 + Math.max(1, Math.min(5, trainingLevel)) * 0.09;
 }
 
-/** Head coach tier 0-3. */
+/** Baş antrenör, 0-3 yıldız. */
 export function coachFactor(tier: number): number {
   return 1 + Math.max(0, Math.min(3, tier)) * 0.16;
 }
 
-export type ProgressionContext = {
-  /** clubs.trainingLevel, 1-5. */
-  trainingLevel: number;
-  /** Head coach staff tier, 0 (none) - 3. */
-  coachTier: number;
-};
+export type ProgressionContext = { trainingLevel: number; coachTier: number };
 
 const NEUTRAL_CONTEXT: ProgressionContext = { trainingLevel: 1, coachTier: 0 };
 
-/**
- * Probability that one daily training tick raises this player by a point.
- *
- * Clamped away from both 0 and 1: a certainty is as bad as an impossibility,
- * because it removes the reason to check back tomorrow.
- */
-export function growthChance(
-  p: Pick<DBPlayer, "age" | "overall" | "potential" | "morale" | "fitness">,
-  ctx: ProgressionContext = NEUTRAL_CONTEXT,
-): number {
+type Trainee = Pick<DBPlayer, "age" | "overall" | "potential" | "morale" | "fitness">;
+
+/** Bir günlük antrenmanın oyuncuyu bir puan ilerletme olasılığı. */
+export function growthChance(p: Trainee, ctx: ProgressionContext = NEUTRAL_CONTEXT): number {
   const morale = 0.85 + (p.morale - 3) * 0.06;
-  // A player who is running on empty does not improve; he recovers.
+  // Bitkin oyuncu gelişmez, toparlanır.
   const fitness = p.fitness >= 80 ? 1 : p.fitness >= 60 ? 0.8 : 0.55;
   const chance =
     BASE_CHANCE *
@@ -110,63 +66,50 @@ export function growthChance(
     coachFactor(ctx.coachTier) *
     morale *
     fitness;
-  return Math.max(0.005, Math.min(0.85, chance));
+  return Math.min(0.85, chance);
 }
 
 /**
- * What the manager is shown before he commits a training slot.
- *
- * Expressed as points per week rather than a per-tick probability, because
- * "+1.4 / hafta" is a decision and "0.2 per tick" is a maths problem. Seven
- * ticks a week — the training job runs once a day.
+ * Antrenmanda kalırsa sezon sonunda beklenen güç. `share` çalıştığı özelliğin
+ * güce payıdır (overallShare). Lig haftası bir gündür, günde bir zar atılır.
  */
-export function weeklyGain(
-  p: Pick<DBPlayer, "age" | "overall" | "potential" | "morale" | "fitness">,
-  ctx: ProgressionContext = NEUTRAL_CONTEXT,
+export function seasonEndOverall(
+  p: Trainee,
+  ctx: ProgressionContext,
+  weeksLeft: number,
+  share: number,
 ): number {
-  return growthChance(p, ctx) * 7;
+  let overall = p.overall;
+  for (let week = 0; week < weeksLeft; week++) {
+    overall += growthChance({ ...p, overall }, ctx) * share;
+  }
+  return Math.min(99, overall);
 }
 
-/** Coarse label for the preview, so the number has a meaning attached. */
-export function growthLabel(perWeek: number): {
-  label: string;
-  tone: "gold" | "emerald" | "cyan" | "muted";
-} {
-  if (perWeek >= 1.4) return { label: "Patlama Yapar", tone: "gold" };
-  if (perWeek >= 0.9) return { label: "Hızlı Gelişir", tone: "emerald" };
-  if (perWeek >= 0.45) return { label: "İstikrarlı", tone: "cyan" };
-  return { label: "Yavaş", tone: "muted" };
+/** Maç deneyimi bu yaşa kadar oyuncuyu büyütür. */
+export const EXPERIENCE_AGE = 25;
+
+/** Oynadığı maçın genç oyuncuyu bir puan ilerletme olasılığı. */
+export function matchGrowthChance(p: Trainee, minutes: number, rating: number): number {
+  if (p.age > EXPERIENCE_AGE || p.overall >= p.potential) return 0;
+  const form = rating >= 7.2 ? 1.25 : rating < 6 ? 0.7 : 1;
+  return growthChance(p) * 0.4 * Math.min(1, minutes / 90) * form;
 }
 
 /**
- * What a friendly costs, and how many you get.
- *
- * These lived in app/(app)/squad/actions.ts, which is a `"use server"` module
- * — and such a module may only export async functions, so exporting them for
- * the UI to read was not possible from there. They belong here anyway: the
- * cap is what bounds the mechanic below, and a rule the screen cannot see is
- * a rule the player only discovers by being refused.
+ * Dostluk maçı: ligde süre bulamayan oyuncuya oyun. Yorar; bu yüzden dinç
+ * oyuncuyla oynanır ve aynı oyuncu art arda oynatılamaz.
  */
 export const FRIENDLY_COST_CENTS = 15_000_000; // €150K
 export const FRIENDLY_DAILY_CAP = 3;
+export const FRIENDLY_MIN_FITNESS = 80;
+export const FRIENDLY_DRAIN = 8;
 
-/**
- * The friendly-match boost.
- *
- * A friendly is a shortcut: it buys roughly two days of training for a fee,
- * on top of the fitness and morale it restores. Deliberately worth less per
- * tick than the training ground so it stays a top-up rather than the whole
- * strategy — and the daily cap is what stops it being ground into an
- * unbounded rating.
- */
-export function friendlyGrowthChance(
-  p: Pick<DBPlayer, "age" | "overall" | "potential" | "morale" | "fitness">,
-  ctx: ProgressionContext = NEUTRAL_CONTEXT,
-): number {
-  return Math.min(0.85, growthChance(p, ctx) * 1.9);
+export function friendlyGrowthChance(p: Trainee, ctx: ProgressionContext = NEUTRAL_CONTEXT): number {
+  return growthChance(p, ctx) * 0.6;
 }
 
-/** Did he see regular football? The last five ratings are all that is kept. */
+/** Süresi bilinmeyen eski sezonlar için ölçü: son beş maçında puanı var mı? */
 export function playedRecently(lastRatings: string): boolean {
   try {
     const list: unknown = JSON.parse(lastRatings);
@@ -176,25 +119,29 @@ export function playedRecently(lastRatings: string): boolean {
   }
 }
 
+/** Kaleciler koşanlardan bu kadar yıl geç yaşlanır. */
+const KEEPER_YEARS = 4;
+
 /**
- * What one summer does to a player. `age` is the age he turns.
+ * Bir yazın oyuncuya ettiği. `age` dolduracağı yaş, `played` geçen sezon oynadığı
+ * sürenin payıdır (0-1).
  *
- * Training moves four players a club; without this nobody else ever changed,
- * and an academy full of 17-year-olds with a ceiling of 88 stayed an academy.
- * The gap closes by a share, so it is quickest early and never overshoots.
+ * Genç, tavanıyla arasındaki farkın bir kısmını kapatır; oynayan daha çoğunu.
+ * Otuzundan sonra önce bacaklar gider, güç arkasından gelir. Değişim özelliklere
+ * de yazılır: maç gücü değil özellikleri okur.
  */
 export function summerChange(
   p: Pick<DBPlayer, "age" | "overall" | "potential" | "role" | "position">,
-  regular: boolean,
+  played: number,
   r: () => number = Math.random,
 ): { overall: number; attrs: Partial<Record<TrainableAttr, number>> } {
   const whole = (n: number) => Math.floor(n) + (r() < n - Math.floor(n) ? 1 : 0);
-  const gap = Math.max(0, p.potential - p.overall);
 
   if (p.age <= 26) {
+    const gap = Math.max(0, p.potential - p.overall);
     const share = p.age <= 20 ? 0.2 : p.age <= 23 ? 0.15 : 0.08;
-    const up = Math.min(4, whole(gap * share * (regular ? 1.3 : 0.7)));
-    // Everything his job needs comes along; the rest of his game does not.
+    const up = Math.min(4, whole(gap * share * (0.4 + 0.9 * played)));
+    // Mevkisinin istediği özellikler birlikte yükselir, ötekiler yerinde kalır.
     return {
       overall: up,
       attrs: Object.fromEntries(
@@ -202,13 +149,12 @@ export function summerChange(
       ),
     };
   }
-  if (p.age < 30) return { overall: 0, attrs: {} };
+  const years = p.age - (p.position === "GK" ? KEEPER_YEARS : 0);
+  if (years < 30) return { overall: 0, attrs: {} };
 
-  // Goalkeepers last longer than anyone who has to run.
-  const years = p.age - (p.position === "GK" ? 4 : 0);
-  const odds = years >= 34 ? 0.8 : years >= 32 ? 0.4 : years >= 30 ? 0.15 : 0;
-  const down = r() < odds ? (years >= 35 && r() < 0.35 ? 2 : 1) : 0;
-  const legs = years >= 34 ? 2.2 : years >= 32 ? 1.4 : years >= 30 ? 0.7 : 0;
+  const odds = years >= 34 ? 1 : years >= 32 ? 0.7 : 0.3;
+  const down = r() < odds ? (years >= 34 && r() < 0.4 ? 2 : 1) : 0;
+  const legs = years >= 34 ? 2.2 : years >= 32 ? 1.4 : 0.7;
   return {
     overall: -down,
     attrs: {
@@ -217,8 +163,30 @@ export function summerChange(
       shooting: -down,
       defending: -down,
       goalkeeping: -down,
-      // The head is the last thing to go.
+      // En son giden futbol aklıdır.
       passing: -(down > 1 ? 1 : 0),
     },
   };
+}
+
+/** Bu yaştan sonra güç artık yükselmez; potansiyel güçle aynı kabul edilir. */
+export const DECLINE_AGE = 30;
+
+type Veteran = Pick<DBPlayer, "id" | "age" | "position" | "overall">;
+
+/** Dolduracağı yaşa göre futbolu bırakma olasılığı: 34'te sekizde bir, 39'da kesin. */
+export function retirementOdds(p: Omit<Veteran, "id">): number {
+  const years = p.age - (p.position === "GK" ? 2 : 0);
+  if (years >= 39) return 1;
+  const odds = [0.12, 0.24, 0.38, 0.55, 0.75][years - 34] ?? 0;
+  return p.overall >= 78 ? odds * 0.6 : odds;
+}
+
+/**
+ * Bu sezonun sonunda bırakacak mı? Zar oyuncuya ve sezona bağlıdır: menajer
+ * kararı sezon içinde öğrenir, yazın kadrosundan habersiz oyuncu eksilmez.
+ */
+export function willRetire(p: Veteran, seasonNumber: number): boolean {
+  const odds = retirementOdds({ ...p, age: p.age + 1 });
+  return odds > 0 && hashId(`${p.id}:${seasonNumber}`) / 4294967296 < odds;
 }

@@ -13,7 +13,12 @@
 .bubble { max-width: min(100%, 52ch); padding: 10px 15px; border-radius: 18px; font-size: 15.5px; line-height: 1.45; overflow-wrap: anywhere; background: var(--panel-2); }
 .message[data-me] { grid-template-columns: minmax(0, 1fr); }
 .message[data-me] .bubbles { align-items: flex-end; }
-.message[data-me] .bubble { color: var(--on-accent); background: var(--accent-fill); }
+.message[data-me] .bubble { color: var(--on-accent); background: var(--accent-fill); transition: opacity 200ms var(--ease); }
+.message[data-state="sending"] .bubble { opacity: 0.55; }
+.message[data-me][data-state="failed"] .bubble { color: var(--text); background: var(--panel-2); }
+.failed { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; column-gap: 2px; margin: 0; font-size: 14px; color: var(--danger); }
+.failed button { min-height: 44px; padding: 0 0 0 10px; border: 0; background: none; color: var(--text); font: inherit; font-weight: 650; cursor: pointer; }
+.failed button:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .empty { margin: auto; max-width: 420px; text-align: center; }
 .empty h2 { margin: 0 0 6px; font-size: 22px; font-weight: 700; letter-spacing: -0.025em; }

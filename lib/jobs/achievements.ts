@@ -1,11 +1,12 @@
 /**
- * Award badges for milestones. Idempotent per (clubId, code, season) so
- * re-running doesn't duplicate. Called from rollSeasonIfDone (season-end
- * milestones) and runCupRound (cup winner).
+ * Kupa dolabı: sezon sonunda ve kupa finalinde verilen rozetler.
+ *
+ * Aynı rozet aynı sezonda ikinci kez yazılmaz; denetim yazan ifadenin içinde,
+ * bu yüzden yeniden çalışan sezon sonu dolabı şişirmez.
  */
-import { and, eq, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
-import { achievements, clubs } from "@/lib/schema";
+import { sql } from "drizzle-orm";
+import { recordset, type Exec } from "@/lib/db-batch";
+import type { Club } from "@/lib/schema";
 
 export type AchievementCode =
   | "champion"
@@ -30,87 +31,54 @@ export const ACHIEVEMENT_META: Record<AchievementCode, AchievementMeta> = {
   "top-scorer-team": { label: "En Çok Gol Atan Takım", emoji: "🎯", tint: "var(--accent)" },
 };
 
-async function alreadyAwarded(
-  clubId: string,
-  code: string,
-  season: number,
-): Promise<boolean> {
-  const rows = await db
-    .select({ id: achievements.id })
-    .from(achievements)
-    .where(
-      and(
-        eq(achievements.clubId, clubId),
-        eq(achievements.code, code),
-        sql`${achievements.payloadJson}::text LIKE ${"%" + `"season":${season}` + "%"}`,
-      ),
-    )
-    .limit(1);
-  return rows.length > 0;
-}
+export type Award = { clubId: string; code: AchievementCode };
 
-export async function awardAchievement(input: {
-  leagueId: string;
-  clubId: string;
-  code: AchievementCode;
-  season: number;
-  extra?: Record<string, unknown>;
-}): Promise<void> {
-  if (await alreadyAwarded(input.clubId, input.code, input.season)) return;
-  await db.insert(achievements).values({
-    leagueId: input.leagueId,
-    clubId: input.clubId,
-    code: input.code,
-    payloadJson: JSON.stringify({ season: input.season, ...input.extra }),
-  });
+export async function awardAchievements(
+  exec: Exec,
+  input: { leagueId: string; season: number; awards: Award[] },
+): Promise<void> {
+  if (input.awards.length === 0) return;
+  await exec.execute(sql`INSERT INTO achievements (league_id, club_id, code, payload_json)
+    SELECT ${input.leagueId}::uuid, v.club_id, v.code, ${JSON.stringify({ season: input.season })}::text
+    FROM ${recordset(
+      input.awards.map((a) => ({ club_id: a.clubId, code: a.code })),
+      { club_id: "uuid", code: "text" },
+    )}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM achievements a
+      WHERE a.club_id = v.club_id AND a.code = v.code
+        AND (a.payload_json::jsonb ->> 'season')::int = ${input.season}::int
+    )`);
 }
 
 /**
- * Called from rollSeasonIfDone with the final standings (rank 1 = champion).
- * Awards: champion, perfect-season (no losses), top-scorer-team.
+ * Biten sezonun rozetleri. `topFlight` Süper Lig'in son sırasıyla kulüpleri:
+ * alt ligin birincisi "Şampiyon" değildir, onun ödülü yükselmektir.
  */
-export async function evaluateSeasonAchievements(input: {
-  leagueId: string;
-  season: number;
-  standings: Array<{ id: string; rank: number }>;
-}): Promise<void> {
-  const cs = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, input.leagueId));
-
-  const championRow = input.standings.find((s) => s.rank === 1);
-  if (championRow) {
-    await awardAchievement({
-      leagueId: input.leagueId,
-      clubId: championRow.id,
-      code: "champion",
-      season: input.season,
-    });
+export function seasonAwards(input: {
+  topFlight: Club[];
+  allClubs: Club[];
+  promoted: string[];
+  cupWinnerId: string | null;
+  /** Daha önce yükselmiş kulüpler: "ilk çıkış" bir kez verilir. */
+  promotedBefore: Set<string>;
+}): Award[] {
+  const awards: Award[] = [];
+  const champion = input.topFlight[0];
+  if (champion) {
+    awards.push({ clubId: champion.id, code: "champion" });
+    if (champion.id === input.cupWinnerId) awards.push({ clubId: champion.id, code: "double" });
   }
-
-  // Perfect season — 0 losses
-  for (const c of cs) {
+  for (const c of input.allClubs) {
     if (c.seasonLosses === 0 && c.seasonWins + c.seasonDraws > 0) {
-      await awardAchievement({
-        leagueId: input.leagueId,
-        clubId: c.id,
-        code: "perfect-season",
-        season: input.season,
-      });
+      awards.push({ clubId: c.id, code: "perfect-season" });
     }
   }
-
-  // Top scorer team
-  const topScorer = [...cs].sort(
-    (a, b) => b.seasonGoalsFor - a.seasonGoalsFor,
-  )[0];
-  if (topScorer && topScorer.seasonGoalsFor > 0) {
-    await awardAchievement({
-      leagueId: input.leagueId,
-      clubId: topScorer.id,
-      code: "top-scorer-team",
-      season: input.season,
-    });
+  const sharpest = Math.max(0, ...input.topFlight.map((c) => c.seasonGoalsFor));
+  const top = input.topFlight.find((c) => c.seasonGoalsFor === sharpest);
+  if (top && sharpest > 0) awards.push({ clubId: top.id, code: "top-scorer-team" });
+  for (const id of input.promoted) {
+    if (!input.promotedBefore.has(id)) awards.push({ clubId: id, code: "first-promotion" });
   }
+  return awards;
 }

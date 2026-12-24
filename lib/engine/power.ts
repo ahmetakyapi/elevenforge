@@ -356,7 +356,7 @@ export function teamPower(
  * rather than decide it — the players on the pitch still have to be good
  * enough to use the extra man.
  */
-export function zoneEdge(mine: number, theirs: number, scale = 4.6): number {
+function zoneEdge(mine: number, theirs: number, scale = 4.6): number {
   // Straight for small differences, flat for large ones. It was a square root,
   // whose slope at zero is infinite: a tenth of a midfielder was worth as much
   // as a third of one, and 4-1-4-1 came out ahead of all five other shapes.
@@ -370,7 +370,7 @@ export function zoneEdge(mine: number, theirs: number, scale = 4.6): number {
  * to nothing against a side that insists on playing short, a great deal
  * against one that goes long.
  */
-export function pressExposure(pressing: number, theirPassing: number): number {
+function pressExposure(pressing: number, theirPassing: number): number {
   return (pressing - 2) * Math.max(0.2, 1.7 + (theirPassing - 2) * 1.1);
 }
 
@@ -379,7 +379,7 @@ export function pressExposure(pressing: number, theirPassing: number): number {
  * is the price of its extra midfielder: without it 3-5-2 won the middle
  * against every other shape and paid for it nowhere.
  */
-export function wingEdge(mine: TeamPower, theirs: TeamPower): number {
+function wingEdge(mine: TeamPower, theirs: TeamPower): number {
   return (mine.wingAttack - theirs.wingDefence) * 0.6;
 }
 
@@ -391,7 +391,7 @@ export function wingEdge(mine: TeamPower, theirs: TeamPower): number {
  * pace, which is why "park the bus against the fast team" has to be a real
  * option for it to be a real decision.
  */
-export function lineExposure(mine: TeamPower, theirs: TeamPower, defLine: number): number {
+function lineExposure(mine: TeamPower, theirs: TeamPower, defLine: number): number {
   const paceGap = theirs.attackPace - mine.defencePace;
   const lineHeight = defLine - 2; // −2 deep … +2 high
   if (lineHeight <= 0) {
@@ -415,4 +415,46 @@ export function lineExposure(mine: TeamPower, theirs: TeamPower, defLine: number
     return -(flat + versusPace);
   }
   return lineHeight * Math.max(-3, paceGap) * 0.65;
+}
+
+/** Bir takımın o anki gücü ve onu doğuran ayarlar. */
+type Contender = { power: TeamPower; tactics: Tactics };
+
+/**
+ * İki taraf karşı karşıya: doksan dakikada beklenen goller ve orta saha farkı.
+ * Maç motoru her on dakikada, golde ve değişiklikte bunu yeniden sorar.
+ *
+ * Both sides are priced AGAINST EACH OTHER, which is what makes the formation a
+ * decision: midfield is contested, an attack is measured against the defence it
+ * runs at, and a high line is a bet on how quick the men running behind it are.
+ * The overload term sits on the attacking side only; applying its mirror image
+ * to the defence as well double counted it and took a third of the goals out of
+ * the game.
+ *
+ * Proportional, not additive. Adding a fixed slice of a goal to both sides of an
+ * open game helped the weaker one more, because a slice is a bigger share of a
+ * small number: shutting up shop was then the worst plan available to exactly
+ * the teams who need it.
+ */
+export function expectedGoals(
+  home: Contender,
+  away: Contender,
+  derby = false,
+): { home: number; away: number; midGap: number } {
+  const midGap =
+    home.power.midfield - away.power.midfield + zoneEdge(home.power.midWeight, away.power.midWeight, 1);
+  const attack = (me: Contender, them: Contender) =>
+    me.power.attack +
+    zoneEdge(me.power.attackWeight, them.power.defWeight, 6.1) +
+    wingEdge(me.power, them.power) -
+    them.power.defense +
+    lineExposure(them.power, me.power, them.tactics.defLine) +
+    pressExposure(them.tactics.pressing, me.tactics.passingStyle);
+  const per90 = (gap: number, base: number, edge: number) =>
+    Math.max(0.12, Math.min(4.6, base * Math.exp(gap / 38 + edge / 58))) * (derby ? 1.1 : 1);
+  return {
+    home: per90(attack(home, away), 1.55, midGap),
+    away: per90(attack(away, home), 1.43, -midGap),
+    midGap,
+  };
 }

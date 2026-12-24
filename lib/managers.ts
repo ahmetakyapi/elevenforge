@@ -19,16 +19,7 @@
  * rather than reading as a bug.
  */
 import { traitForClub } from "@/lib/ai/profile";
-
-/** Deterministic 32-bit hash — same shape as lib/ai/profile.ts uses. */
-function hashId(id: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h >>> 0;
-}
+import { hashId } from "@/lib/rng";
 
 // Two disjoint pools so a bot manager never accidentally shares a name with a
 // player from the squad packs or the scout pool.

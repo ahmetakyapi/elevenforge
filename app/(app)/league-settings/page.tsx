@@ -6,6 +6,7 @@ import { LeagueSettingsForm } from "./form";
 import s from "./settings.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Lig Ayarları" };
 
 export default async function LeagueSettingsPage() {
   const ctx = await requireLeagueContext();

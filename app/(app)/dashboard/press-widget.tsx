@@ -8,7 +8,7 @@ import {
   answerPressConference,
   getOrCreatePressConference,
 } from "./press-actions";
-import { promptByCode } from "@/lib/press-conferences";
+import { effectOf, promptByCode } from "@/lib/press-conferences";
 import { Dialog } from "./dialog";
 import { TaskRow } from "./task-row";
 import s from "./decisions.module.css";
@@ -32,7 +32,7 @@ export function PressWidget() {
     getOrCreatePressConference()
       .then((res) => {
         if (cancelled) return;
-        if (!res.ok) return;
+        if (!res.ok || !res.row) return;
         setRow({
           id: res.row.id,
           promptCode: res.row.promptCode,
@@ -66,14 +66,12 @@ export function PressWidget() {
       }
       setRow({ ...row, answerCode: code });
       setOpen(false);
-      const parts: string[] = [];
-      if (res.moraleDelta !== 0) parts.push(`Moral ${res.moraleDelta > 0 ? "+" : ""}${res.moraleDelta}`);
-      if (res.prestigeDelta !== 0) parts.push(`Prestij ${res.prestigeDelta > 0 ? "+" : ""}${res.prestigeDelta}`);
+      const said = prompt.answers.find((a) => a.code === code);
       toast({
         icon: <Mic size={18} />,
-        title: "Basın açıklaması yapıldı",
-        body: parts.length > 0 ? parts.join(" · ") : "Etkisiz açıklama.",
-        accent: "var(--cyan)",
+        title: "Açıklaman Yapıldı",
+        body: said ? effectOf(said) : "",
+        accent: "var(--accent)",
       });
       router.refresh();
     });
@@ -95,7 +93,7 @@ export function PressWidget() {
           {chosen ? (
             <div className={s.quote}>
               <p>&ldquo;{chosen.text}&rdquo;</p>
-              <p className={s.small}>{chosen.description.replaceAll(" — ", ": ")}</p>
+              <p className={s.small}>{effectOf(chosen)}</p>
             </div>
           ) : (
             <div className={s.answers}>
@@ -107,7 +105,10 @@ export function PressWidget() {
                   disabled={pending}
                   onClick={() => answer(a.code)}
                 >
-                  {a.text}
+                  <span>
+                    {a.text}
+                    <small>{effectOf(a)}</small>
+                  </span>
                   <ChevronRight size={18} strokeWidth={1.6} aria-hidden />
                 </button>
               ))}

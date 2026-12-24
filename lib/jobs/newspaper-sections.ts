@@ -13,17 +13,7 @@
  * defined in one place — the reader in lib/queries/newspaper.ts parses exactly
  * this type.
  */
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
-import { db } from "@/lib/db";
-import {
-  clubs,
-  fixtures,
-  players,
-  transferHistory,
-  users,
-  type Club,
-  type Fixture,
-} from "@/lib/schema";
+import type { Club, DBPlayer, Fixture, TransferHistory } from "@/lib/schema";
 import { managersByClub } from "@/lib/managers";
 import { sortStandings } from "@/lib/standings";
 import {
@@ -189,54 +179,54 @@ function scorersOf(
 }
 
 /**
- * Which tier a week's paper covers: the top flight when it played, otherwise
- * whichever tier has fixtures. Exported because the cover (lib/jobs/
- * newspaper.ts) must pick its hero match from the SAME tier as the lead
- * article built here — see the comment there.
+ * Gazetenin hangi ligi yazdığı: menajerlerin oynadığı lig, eşitlikte üst lig.
+ * Tek menajeri küme düşmüş bir ligde Süper Lig gazetesi kimseye hitap etmez.
  */
-export function paperDivision(weekFixtures: Pick<Fixture, "division">[]): number {
-  const played = [...new Set(weekFixtures.map((f) => f.division))];
-  return played.includes(1) ? 1 : played[0];
+export function paperDivision(
+  weekFixtures: Pick<Fixture, "division">[],
+  clubs: Pick<Club, "division" | "ownerUserId">[],
+): number {
+  const played = [...new Set(weekFixtures.map((f) => f.division))].sort((x, y) => x - y);
+  const managers = (d: number) => clubs.filter((c) => c.division === d && c.ownerUserId).length;
+  return played.reduce((best, d) => (managers(d) > managers(best) ? d : best), played[0] ?? 1);
 }
 
-/**
- * Build every section for one league's week.
- *
- * `weekFixtures` are the finished fixtures being reported on; they are passed
- * in rather than re-queried because the caller has already chosen them (and
- * has already decided which division the paper covers).
- */
-export async function buildSections(opts: {
+/** Sezonun bir maçı, anlatımı olmadan: tablo ve form için bu kadarı yeter. */
+export type SeasonFixture = Pick<
+  Fixture,
+  | "homeClubId"
+  | "awayClubId"
+  | "homeScore"
+  | "awayScore"
+  | "status"
+  | "weekNumber"
+  | "division"
+>;
+
+/** Gazetenin yazıldığı ham malzeme; sorgular lib/jobs/newspaper.ts içinde. */
+export type PaperSource = {
   leagueId: string;
   seasonNumber: number;
   weekNumber: number;
+  /** Bir gazete tek bir ligi yazar (bkz. paperDivision). */
+  division: number;
+  /** Haberi yapılan haftanın biten maçları, anlatımıyla. */
   weekFixtures: Fixture[];
-}): Promise<NewspaperSections> {
-  const { leagueId, seasonNumber, weekNumber } = opts;
-  if (opts.weekFixtures.length === 0) return EMPTY_SECTIONS;
+  seasonFixtures: SeasonFixture[];
+  clubs: Club[];
+  /** Kullanıcı kimliğinden görünen ada. */
+  owners: Map<string, string>;
+  players: DBPlayer[];
+  /** Son gazeteden bu yana biten transferler, pahalıdan ucuza. */
+  transfers: TransferHistory[];
+};
 
-  /*
-    ONE DIVISION PER PAPER.
-
-    The caller hands over every finished fixture of the week, and a league can
-    have two tiers playing on the same day. The table was already scoped to a
-    division, but the results and the manager report cards were not — so the
-    paper printed a Süper Lig table above a results list that also contained
-    1. Lig matches, and graded thirty-six managers against a table of
-    eighteen. The tiers are separate competitions; a paper that mixes them is
-    reporting on a league that does not exist.
-
-    The top flight is the front page when it played; otherwise the paper
-    covers whichever tier actually has fixtures.
-  */
-  const division = paperDivision(opts.weekFixtures);
-  const weekFixtures = opts.weekFixtures.filter((f) => f.division === division);
+/** Bir ligin haftasını sayfalara böler. Sorgu yapmaz. */
+export function buildSections(source: PaperSource): NewspaperSections {
+  const { leagueId, seasonNumber, weekNumber, division, weekFixtures } = source;
   if (weekFixtures.length === 0) return EMPTY_SECTIONS;
 
-  const leagueClubs = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, leagueId));
+  const leagueClubs = source.clubs;
   const clubById = new Map<string, Club>(leagueClubs.map((c) => [c.id, c]));
 
   /*
@@ -247,20 +237,7 @@ export async function buildSections(opts: {
     one (see lib/managers.ts), because a paper that can only be rude about
     half the division is not much of a paper.
   */
-  const ownerIds = leagueClubs
-    .map((c) => c.ownerUserId)
-    .filter((v): v is string => Boolean(v));
-  const owners = new Map(
-    ownerIds.length > 0
-      ? (
-          await db
-            .select({ id: users.id, name: users.name })
-            .from(users)
-            .where(inArray(users.id, ownerIds))
-        ).map((u) => [u.id, u.name] as const)
-      : [],
-  );
-  const managerBy = managersByClub(leagueClubs, owners);
+  const managerBy = managersByClub(leagueClubs, source.owners);
   const managerName = (clubId: string) =>
     managerBy.get(clubId)?.name ?? "Teknik Direktör";
 
@@ -270,11 +247,7 @@ export async function buildSections(opts: {
     hashSeed(`${leagueId}:${seasonNumber}:${weekNumber}`),
   );
 
-  // Every player in the league, once — used for scorer names and discipline.
-  const leaguePlayers = await db
-    .select()
-    .from(players)
-    .where(eq(players.leagueId, leagueId));
+  const leaguePlayers = source.players;
   const playerNameById = new Map(leaguePlayers.map((p) => [p.id, p.name]));
 
   // ── Results ───────────────────────────────────────────────────────────
@@ -321,16 +294,7 @@ export async function buildSections(opts: {
 
   // ── Table, with a form guide ──────────────────────────────────────────
   const divisionClubs = leagueClubs.filter((c) => c.division === division);
-  const seasonFixtures = await db
-    .select()
-    .from(fixtures)
-    .where(
-      and(
-        eq(fixtures.leagueId, leagueId),
-        eq(fixtures.seasonNumber, seasonNumber),
-        eq(fixtures.division, division),
-      ),
-    );
+  const seasonFixtures = source.seasonFixtures.filter((f) => f.division === division);
   const finished = seasonFixtures.filter(
     (f) => f.status === "finished" && f.homeScore !== null && f.awayScore !== null,
   );
@@ -372,18 +336,7 @@ export async function buildSections(opts: {
   });
 
   // ── Transfer desk ─────────────────────────────────────────────────────
-  // The week's business. `transferHistory` has no week column, so it is read
-  // by time: everything since the previous round was played.
-  const since = new Date(Date.now() - 26 * 3600 * 1000);
-  const moves = await db
-    .select()
-    .from(transferHistory)
-    .where(
-      and(eq(transferHistory.leagueId, leagueId), gte(transferHistory.completedAt, since)),
-    )
-    .orderBy(desc(transferHistory.priceCents))
-    .limit(8);
-  const transfers: TransferRow[] = moves.map((m) => ({
+  const transfers: TransferRow[] = source.transfers.map((m) => ({
     player: playerNameById.get(m.playerId) ?? "?",
     fromName: m.fromClubId
       ? (clubById.get(m.fromClubId)?.name ?? "?")
@@ -410,17 +363,7 @@ export async function buildSections(opts: {
     }));
 
   // ── Next week ─────────────────────────────────────────────────────────
-  const nextRound = await db
-    .select()
-    .from(fixtures)
-    .where(
-      and(
-        eq(fixtures.leagueId, leagueId),
-        eq(fixtures.seasonNumber, seasonNumber),
-        eq(fixtures.division, division),
-        eq(fixtures.weekNumber, weekNumber + 1),
-      ),
-    );
+  const nextRound = seasonFixtures.filter((f) => f.weekNumber === weekNumber + 1);
   const upcoming: UpcomingRow[] = nextRound.map((f) => ({
     homeClubId: f.homeClubId,
     awayClubId: f.awayClubId,
@@ -462,9 +405,11 @@ export async function buildSections(opts: {
     (a, b) =>
       Math.abs(b.homeScore - b.awayScore) - Math.abs(a.homeScore - a.awayScore),
   )[0];
-  const cleanSheets = weekFixtures.filter(
-    (f) => f.homeScore === 0 || f.awayScore === 0,
-  ).length;
+  // Golsüz beraberlikte iki takım da gol yememiştir.
+  const cleanSheets = weekFixtures.reduce(
+    (n, f) => n + Number(f.homeScore === 0) + Number(f.awayScore === 0),
+    0,
+  );
   const weekStats: NewspaperSections["weekStats"] = [
     {
       label: "Toplam gol",
@@ -476,7 +421,7 @@ export async function buildSections(opts: {
           {
             label: "En farklı skor",
             value: `${biggest.homeScore}-${biggest.awayScore}`,
-            note: `${biggest.homeName} — ${biggest.awayName}`,
+            note: `${biggest.homeName} - ${biggest.awayName}`,
           },
         ]
       : []),
@@ -508,7 +453,7 @@ export async function buildSections(opts: {
   if (goalless) {
     quotes.push({
       voice: "Tribün",
-      text: `${goalless.homeName} — ${goalless.awayName} maçında kale önü diye bir yer olduğunu unuttuk.`,
+      text: `${goalless.homeName} ile ${goalless.awayName} maçında kale önü diye bir yer olduğunu unuttuk.`,
     });
   }
   if (transfers.length > 0) {

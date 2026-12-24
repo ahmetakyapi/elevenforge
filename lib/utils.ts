@@ -14,6 +14,14 @@ export const fmtEUR = (n: number): string => {
   return `€${n}`;
 };
 
+/** Kuruş tutarı, oyunun her yerinde aynı: €12,5M. */
+export const euroM = (cents: number): string =>
+  `€${(cents / 100_000_000).toFixed(1).replace(".", ",")}M`;
+
+/** Düğme ve küçük etiketlerde sondaki sıfırsız: €5M, €0,25M. */
+export const euroShort = (cents: number): string =>
+  `€${String(+(cents / 100_000_000).toFixed(2)).replace(".", ",")}M`;
+
 export const fmtWage = (n: number) => `€${Math.round(n / 1000)}K/hf`;
 
 export const tierColor = (ovr: number): string => {

@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { Check, CircleAlert } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { sendTransferOffer } from "@/app/(app)/transfer/offer-actions";
 import { MIN_AI_ASKING_MULTIPLIER, MIN_LISTING_MULTIPLIER } from "@/lib/economy";
+import { euroM } from "@/lib/utils";
 import s from "./player.module.css";
 
 const M = 1_000_000;
@@ -36,6 +37,27 @@ export default function MakeOffer({
   const [pending, startTransition] = useTransition();
   const toast = useToast();
 
+  /** Bot kulübün cevabı hemen gelir; insan kulübünde teklif beklemede kalır. */
+  const reply = (
+    answer: { status: string; counterCents: number | null } | null,
+    sent: string,
+  ): { icon: ReactNode; title: string; body: string } => {
+    if (answer?.status === "accepted") {
+      return { icon: <Check size={18} />, title: "Teklif Kabul Edildi", body: `${playerName} takımında.` };
+    }
+    if (answer?.status === "rejected") {
+      return { icon: <CircleAlert size={18} />, title: "Teklif Reddedildi", body: `${playerName} için bu tutar yetmedi.` };
+    }
+    if (answer?.status === "countered" && answer.counterCents !== null) {
+      return {
+        icon: <Check size={18} />,
+        title: "Karşı Teklif Geldi",
+        body: `${playerName} için ${euroM(Number(answer.counterCents))} istiyorlar. Transfer ekranında cevapla.`,
+      };
+    }
+    return { icon: <Check size={18} />, title: "Teklif Gönderildi", body: `${playerName} için €${sent}M teklif ettin.` };
+  };
+
   const submit = () => {
     const value = Number(amount.replace(",", "."));
     if (!Number.isFinite(value) || value <= 0) {
@@ -50,12 +72,7 @@ export default function MakeOffer({
         toast({ icon: <CircleAlert size={18} />, title: "Teklif Gönderilemedi", body: res.error, accent: "var(--danger)" });
         return;
       }
-      toast({
-        icon: <Check size={18} />,
-        title: "Teklif Gönderildi",
-        body: `${playerName} için €${amount}M teklif ettin.`,
-        accent: "var(--emerald)",
-      });
+      toast({ ...reply(res.answer, amount), accent: "var(--emerald)" });
       setOpen(false);
     });
   };

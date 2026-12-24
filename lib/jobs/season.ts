@@ -1,17 +1,19 @@
 /**
- * Season lifecycle:
- *  - rollSeasonIfDone(leagueId): if the league has no more scheduled fixtures,
- *    bump the season number, reset per-club stats, age players + decay the
- *    veterans, re-generate a fresh single round-robin fixture schedule.
+ * Sezon geçişi: biten sezonun hesabı kapanır, yenisinin takvimi çekilir.
+ *
+ * Hepsi bir işlemde olur. Eskiden önce sezon numarası artıyor, sonra bin iki yüz
+ * sorgu tek tek koşuyordu; görev yarıda kesilince lig yeni sezona fikstürsüz ve
+ * yarısı yaşlanmış oyuncularla giriyor, bir daha da düzelmiyordu.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { TRAINABLE, type TrainableAttr } from "@/lib/attributes";
+import { seasonFixtures } from "@/lib/calendar";
 import { db } from "@/lib/db";
-import {
-  marketValueCents,
-  seasonBudgetCents,
-  SEASON_PRIZES_CENTS,
-} from "@/lib/economy";
-import { creditClub, resetClubBalance } from "@/lib/money";
+import { execRows, updateRows, withRetry, type Exec } from "@/lib/db-batch";
+import { marketValueCents, seasonBudgetCents, SEASON_PRIZES_CENTS } from "@/lib/economy";
+import { backTo } from "@/lib/engine/apply-match";
+import { postEntries, resetClubBalances } from "@/lib/money";
+import { DECLINE_AGE, playedRecently, summerChange, willRetire } from "@/lib/progression";
 import {
   clubs,
   cupFixtures,
@@ -20,115 +22,170 @@ import {
   leagues,
   players,
   seasonHistory,
+  type Club,
+  type DBPlayer,
+  type League,
+  type SeasonMemo,
 } from "@/lib/schema";
-import { assignSeasonGoals, evaluateBoardConfidence } from "./board";
-import { generateCupBracket } from "./cup";
-import { evaluateSeasonAchievements } from "./achievements";
-import { backfillThinSquads, generateYouthIntake } from "./youth";
 import {
-  closeMarketForSeasonRoll,
-  type MarketResetResult,
-} from "./market-reset";
-import { matchKickoff } from "@/lib/match-time";
-import { TRAINABLE, type TrainableAttr } from "@/lib/attributes";
-import { playedRecently, summerChange } from "@/lib/progression";
+  confidenceChange,
+  goalFor,
+  prestigeAfter,
+  prestigeOnMove,
+  promotionPlan,
+  STARTING_CONFIDENCE,
+  type BoardGoal,
+} from "@/lib/season-rules";
 import { sortStandings } from "@/lib/standings";
-import { applyPromotionRelegation, PROMOTION_SLOTS } from "./promotion";
+import { awardAchievements, seasonAwards } from "./achievements";
+import { CUP_FINAL_ROUND, generateCupBracket } from "./cup";
+import { closeMarketForSeasonRoll, type MarketResetResult } from "./market-reset";
+import { seasonIntake } from "./youth";
 
-/**
- * Full double round-robin: every club plays every other club twice, once at
- * home and once away.
- *
- * The old version generated a single circle (15 rounds for 16 clubs) and
- * alternated home/away by round parity, which left the fixed team in the
- * rotation — and any club drawn against it — with a permanently lopsided
- * split: four clubs got 6 home games and 9 away, every single season. A
- * mirrored second half makes the schedule exactly fair by construction.
- */
-export function roundRobin(teamIds: string[]) {
-  const teams = teamIds.slice();
-  if (teams.length % 2 !== 0) teams.push("BYE");
-  const firstHalf: Array<Array<{ home: string; away: string }>> = [];
-  const half = teams.length / 2;
-  let arr = teams.slice();
-  for (let r = 0; r < teams.length - 1; r++) {
-    const matches: Array<{ home: string; away: string }> = [];
-    for (let i = 0; i < half; i++) {
-      const t1 = arr[i];
-      const t2 = arr[arr.length - 1 - i];
-      if (t1 !== "BYE" && t2 !== "BYE") {
-        // Alternating the orientation of each pairing by both round and slot
-        // keeps the per-club home/away counts balanced across the half.
-        matches.push(
-          (r + i) % 2 === 0 ? { home: t1, away: t2 } : { home: t2, away: t1 },
-        );
-      }
-    }
-    firstHalf.push(matches);
-    const first = arr[0];
-    const rest = arr.slice(1);
-    rest.unshift(rest.pop()!);
-    arr = [first, ...rest];
-  }
-  // Second half is the exact mirror, so every pairing is played both ways.
-  const secondHalf = firstHalf.map((round) =>
-    round.map((m) => ({ home: m.away, away: m.home })),
-  );
-  return [...firstHalf, ...secondHalf];
-}
-
-export async function rollSeasonIfDone(leagueId: string): Promise<{
+export type SeasonRoll = {
   rolled: boolean;
   newSeason?: number;
-  /** What closing the market for the break cleared away. */
+  /** Pazar kapanırken neler süpürüldü. */
   market?: MarketResetResult;
-}> {
-  const [league] = await db
-    .select()
-    .from(leagues)
-    .where(eq(leagues.id, leagueId))
-    .limit(1);
-  if (!league) return { rolled: false };
+};
 
-  const scheduledLeft = await db
-    .select({ id: fixtures.id })
-    .from(fixtures)
-    .where(
-      and(
-        eq(fixtures.leagueId, leagueId),
-        eq(fixtures.status, "scheduled"),
-      ),
-    );
-  if (scheduledLeft.length > 0) return { rolled: false };
+const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
 
-  const newSeason = league.seasonNumber + 1;
-  const clubRows = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, leagueId));
-  if (clubRows.length < 2) return { rolled: false };
+/** Ligin bu sezonda oynanacak maçı kalmadıysa sezonu kapatıp yenisini açar. */
+export async function rollSeasonIfDone(
+  leagueId: string,
+  opts: { now?: Date } = {},
+): Promise<SeasonRoll> {
+  const now = opts.now ?? new Date();
+  const [season] = await execRows<{ open: boolean }>(
+    db,
+    sql`SELECT EXISTS (
+        SELECT 1 FROM fixtures f
+        WHERE f.league_id = l.id AND f.season_number = l.season_number AND f.status <> 'finished'
+      ) AS open
+      FROM leagues l WHERE l.id = ${leagueId}::uuid`,
+  );
+  if (!season || season.open) return { rolled: false };
+  return withRetry(() => db.transaction((tx) => closeSeason(tx, leagueId, now)));
+}
 
-  // Compare-and-swap the season number *before* doing any of the work. Two
-  // match-day runs finishing the last fixture at the same moment would
-  // otherwise both roll: every player aged twice, two full fixture sets
-  // generated, and prize money paid out twice. Whoever loses this UPDATE
-  // simply reports "not rolled".
-  const rollClaim = await db
+/** Fikstür ve kupa kurası; kaç hafta çekildiğini döndürür. */
+async function openCalendar(
+  tx: Exec,
+  league: League,
+  seasonNumber: number,
+  clubRows: Club[],
+  now: Date,
+): Promise<number> {
+  // İlk hafta ertesi gün oynanır: kadroyu kurmaya bir gün kalır.
+  const rows = seasonFixtures({ league, seasonNumber, clubs: clubRows, from: now, firstDay: 1 });
+  const weeks = Math.max(0, ...rows.map((f) => f.weekNumber));
+  if (rows.length > 0) await tx.insert(fixtures).values(rows);
+  await tx
     .update(leagues)
-    .set({ seasonNumber: newSeason, weekNumber: 0 })
-    .where(
-      and(
-        eq(leagues.id, leagueId),
-        eq(leagues.seasonNumber, league.seasonNumber),
-      ),
-    )
-    .returning();
-  if (rollClaim.length === 0) return { rolled: false };
+    .set({ seasonNumber, weekNumber: 0, seasonLength: weeks })
+    .where(eq(leagues.id, league.id));
+  await generateCupBracket(league.id, seasonNumber, tx);
+  return weeks;
+}
 
-  // Finished fixtures drive the head-to-head tiebreak, so the table the
-  // board and the relegation rule use is the same one the standings page
-  // shows.
-  const seasonFixtures = await db
+/** Oyuncunun geçen sezon oynanabilecek sürenin ne kadarında sahada olduğu. */
+async function playingTime(tx: Exec, league: League): Promise<(p: DBPlayer) => number> {
+  const rows = await execRows<{ id: string; share: number }>(
+    tx,
+    sql`WITH rated AS (
+        SELECT week_number, stats_json::jsonb -> 'ratings' AS ratings FROM fixtures
+        WHERE league_id = ${league.id}::uuid AND season_number = ${league.seasonNumber}
+          AND status = 'finished' AND division <> 0 AND stats_json::jsonb -> 'ratings' IS NOT NULL
+      )
+      SELECT r.key AS id,
+        (SUM((r.value ->> 'm')::int) / (90.0 * (SELECT COUNT(DISTINCT week_number) FROM rated)))::float8 AS share
+      FROM rated, jsonb_each(rated.ratings) r GROUP BY r.key`,
+  );
+  const share = new Map(rows.map((r) => [r.id, Math.min(1, Number(r.share))]));
+  // Süre kaydı tutulmadan başlamış sezonda elde yalnız son maçların puanı var.
+  if (share.size === 0) return (p) => (playedRecently(p.lastRatings) ? 1 : 0);
+  return (p) => share.get(p.id) ?? 0;
+}
+
+/** Biten sezonun tabloları ve her kulübün yeni sezona nasıl girdiği. */
+function settleClubs(clubRows: Club[], played: Parameters<typeof sortStandings>[1]) {
+  const top = sortStandings(clubRows.filter((c) => c.division === 1), played);
+  const second = sortStandings(clubRows.filter((c) => c.division === 2), played);
+  const { up, down } = promotionPlan(top, second);
+  const settled = [top, second].flatMap((table) =>
+    table.map((club, i) => {
+      const rank = i + 1;
+      const promoted = up.includes(club);
+      const relegated = down.includes(club);
+      const earned = prestigeAfter(club.prestige, rank, table.length);
+      const confidence = clamp(
+        club.boardConfidence +
+          confidenceChange(club.boardSeasonGoal as BoardGoal, rank, table.length),
+        0,
+        100,
+      );
+      const fired = confidence === 0 && club.ownerUserId !== null;
+      return {
+        club,
+        rank,
+        promoted,
+        relegated,
+        fired,
+        next: {
+          ...club,
+          division: promoted ? 1 : relegated ? 2 : club.division,
+          prestige: promoted || relegated ? prestigeOnMove(earned, promoted) : earned,
+          boardConfidence: fired ? STARTING_CONFIDENCE : confidence,
+          ownerUserId: fired ? null : club.ownerUserId,
+          isBot: club.isBot || fired,
+          // Yoksa kulüp kimsenin yönetmediği bir bota dönüşürdü.
+          aiManaged: club.aiManaged || fired,
+        },
+      };
+    }),
+  );
+  const prestigeIn = (division: number) =>
+    settled.filter((s) => s.next.division === division).map((s) => s.next.prestige);
+  for (const { next } of settled) {
+    next.boardSeasonGoal = goalFor(next, prestigeIn(next.division));
+  }
+  return { top, settled };
+}
+
+/** Kulüpsüz oyuncu sonsuza dek beklemez: yaşı geçen de umut vermeyen genç de bırakır. */
+const driftsAway = (age: number, potential: number) =>
+  age >= 32 || (age >= 20 && age <= 24 && potential < 74);
+
+/** Yazın sonunda oyuncu: bir yaş büyük, yeni gücü ve ona göre fiyatıyla. */
+function summerFor(p: DBPlayer, share: number) {
+  const age = p.age + 1;
+  const change = summerChange({ ...p, age }, share);
+  const overall = clamp(p.overall + change.overall, 46, 99);
+  const potential = age >= DECLINE_AGE ? overall : Math.max(overall, p.potential);
+  const attrs = Object.fromEntries(
+    TRAINABLE.map((k) => [k, clamp(p[k] + (change.attrs[k] ?? 0), 20, 99)]),
+  ) as Record<TrainableAttr, number>;
+  return {
+    id: p.id,
+    age,
+    overall,
+    potential,
+    ...attrs,
+    marketValueCents: marketValueCents(overall, potential, age, p.position),
+  };
+}
+
+const names = (list: Array<{ name: string; overall: number }>) =>
+  list.map((p) => `${p.name} (${p.overall})`).join(", ");
+
+async function closeSeason(tx: Exec, leagueId: string, now: Date): Promise<SeasonRoll> {
+  // Aynı sezonu iki görev kapatmasın: ikincisi burada bekler, kilit açılınca
+  // yeni sezonun çoktan başladığını görür.
+  const [league] = await tx.select().from(leagues).where(eq(leagues.id, leagueId)).for("update");
+  if (!league) return { rolled: false };
+  const ended = league.seasonNumber;
+  const played = await tx
     .select({
       homeClubId: fixtures.homeClubId,
       awayClubId: fixtures.awayClubId,
@@ -140,393 +197,236 @@ export async function rollSeasonIfDone(leagueId: string): Promise<{
     .where(
       and(
         eq(fixtures.leagueId, leagueId),
-        eq(fixtures.seasonNumber, league.seasonNumber),
-        eq(fixtures.status, "finished"),
+        eq(fixtures.seasonNumber, ended),
+        ne(fixtures.division, 0),
       ),
     );
-
-  // Each division has its own table: a first place in the second tier is not
-  // the same thing as winning the league.
-  const topFlight = clubRows.filter((c) => c.division === 1);
-  const secondTier = clubRows.filter((c) => c.division === 2);
-  const standings = sortStandings(topFlight, seasonFixtures);
-  const standingsD2 = sortStandings(secondTier, seasonFixtures);
-
-  // Board evaluation: update confidence, fire failing managers. Done before
-  // stats reset so the rank input is still meaningful.
-  const rankedStandings = [
-    ...standings.map((c, i) => ({ id: c.id, rank: i + 1 })),
-    ...standingsD2.map((c, i) => ({ id: c.id, rank: i + 1 })),
-  ];
-  await evaluateBoardConfidence(leagueId, rankedStandings);
-
-  // Season achievements (champion, perfect season, top scorer) — also
-  // before reset so the per-club tallies are still populated.
-  await evaluateSeasonAchievements({
-    leagueId,
-    season: league.seasonNumber,
-    standings: rankedStandings,
-  });
-  /*
-    Prize money is worked out here and PAID BELOW, after the budgets reset.
-
-    Paying it here was a bug I introduced with the reset: the champion was
-    credited €35M and then, forty lines later in the same function, had its
-    balance overwritten by the opening budget. Winning the league paid a prize
-    that ceased to exist before anyone could see it, and nothing would have
-    reported that — the ledger showed the credit, the club just never had it.
-
-    Landing it on top of the new budget is also the better game. The reset
-    makes every season a fresh financial run, which is what stops clubs
-    hoarding, but it also means a season's achievements have to buy something
-    or the whole year evaporates. They buy next season: the champion opens
-    with its budget plus €35M, and that is a real, earned head start.
-  */
-  const prizes = SEASON_PRIZES_CENTS;
-  const prizeByClub = new Map<string, { amount: number; rank: number }>();
-  for (let rank = 0; rank < Math.min(4, standings.length); rank++) {
-    prizeByClub.set(standings[rank].id, {
-      amount: prizes[rank],
-      rank: rank + 1,
-    });
-  }
-
-  // Prestige moves in BOTH directions.
-  //
-  // Previously only the top four ever changed and only upward, so every
-  // club drifted toward 100 over a few seasons. Since goalFromPrestige maps
-  // 80+ to "champion" and only one club can actually win the league, the
-  // whole division ended up with an impossible target and the board sacked
-  // almost every manager, every season. A two-sided curve keeps the spread
-  // stable so board goals stay meaningful.
-  for (const table of [standings, standingsD2]) {
-  const size = table.length;
-  for (let i = 0; i < size; i++) {
-    const c = table[i];
-    const rank = i + 1;
-    const share = rank / size; // 0 = top of the table, 1 = bottom
-    let delta: number;
-    if (rank === 1) delta = 8;
-    else if (rank === 2) delta = 5;
-    else if (share <= 0.25) delta = 3;
-    else if (share <= 0.625) delta = 0;
-    else if (share <= 0.8125) delta = -3;
-    else delta = -6;
-    // Gentle pull toward the middle so no club can park at 100 or 0 forever.
-    const drift = c.prestige > 70 ? -1 : c.prestige < 35 ? 1 : 0;
-    const next = Math.max(10, Math.min(100, c.prestige + delta + drift));
-    if (next === c.prestige) continue;
-    await db
-      .update(clubs)
-      .set({ prestige: next })
-      .where(eq(clubs.id, c.id));
-  }
-  }
-  if (standings[0]) {
-    await db.insert(feedEvents).values({
-      leagueId,
-      clubId: standings[0].id,
-      eventType: "paper",
-      text: `Sezon ${league.seasonNumber} şampiyonu ${standings[0].name}! ${standings[0].seasonPoints} puan.`,
-    });
-  }
-
-  // Archive the season BEFORE the tallies are wiped. Without this every
-  // record of what happened was destroyed at the roll — no past champions,
-  // no historic tables, nothing to look back on.
-  const seasonPlayers = await db
+  if (played.some((f) => f.status !== "finished")) return { rolled: false };
+  const clubRows = await tx
     .select()
-    .from(players)
-    .where(eq(players.leagueId, leagueId));
-  const topScorerByClub = new Map<string, { name: string; goals: number }>();
-  for (const p of seasonPlayers) {
-    if (!p.clubId || p.goalsSeason <= 0) continue;
-    const current = topScorerByClub.get(p.clubId);
-    if (!current || p.goalsSeason > current.goals) {
-      topScorerByClub.set(p.clubId, { name: p.name, goals: p.goalsSeason });
-    }
+    .from(clubs)
+    .where(eq(clubs.leagueId, leagueId))
+    .orderBy(clubs.id)
+    .for("update");
+  if (clubRows.length < 2) return { rolled: false };
+  if (played.length === 0) {
+    // Takvimi yazılamadan kalmış lig: sezon atlanmaz, fikstürü çekilir.
+    await openCalendar(tx, league, ended, clubRows, now);
+    return { rolled: false };
   }
-  const [cupWinner] = await db
+
+  const squad = await tx.select().from(players).where(eq(players.leagueId, leagueId));
+  const shareOf = await playingTime(tx, league);
+  const [cupFinal] = await tx
     .select({ winnerClubId: cupFixtures.winnerClubId })
     .from(cupFixtures)
     .where(
       and(
         eq(cupFixtures.leagueId, leagueId),
-        eq(cupFixtures.seasonNumber, league.seasonNumber),
-        eq(cupFixtures.round, 4),
+        eq(cupFixtures.seasonNumber, ended),
+        eq(cupFixtures.round, CUP_FINAL_ROUND),
       ),
-    )
-    .limit(1);
+    );
+  const cupWinnerId = cupFinal?.winnerClubId ?? null;
+  const promotedBefore = await tx
+    .select({ clubId: seasonHistory.clubId })
+    .from(seasonHistory)
+    .where(and(eq(seasonHistory.leagueId, leagueId), eq(seasonHistory.promoted, true)));
 
-  const historyRows = [
-    ...standings.map((c, i) => ({ club: c, position: i + 1, division: 1 as const })),
-    ...standingsD2.map((c, i) => ({ club: c, position: i + 1, division: 2 as const })),
-  ].map(({ club: c, position, division }) => ({
+  // ─── Kulüpler ───
+  const { top, settled } = settleClubs(clubRows, played);
+  const nextClubs = settled.map((s) => s.next);
+  await updateRows(
+    tx,
+    clubs,
+    nextClubs,
+    [
+      "division",
+      "prestige",
+      "boardSeasonGoal",
+      "boardConfidence",
+      "ownerUserId",
+      "isBot",
+      "aiManaged",
+    ],
+    undefined,
+    // Teknik ekip bir sezonluk anlaşır: her yıl yeniden seçilir.
+    sql`season_points = 0, season_wins = 0, season_draws = 0, season_losses = 0,
+      season_goals_for = 0, season_goals_against = 0,
+      staff_json = NULL, last_economy_run_at = NULL`,
+  );
+  await awardAchievements(tx, {
     leagueId,
-    seasonNumber: league.seasonNumber,
-    clubId: c.id,
-    division,
-    position,
-    points: c.seasonPoints,
-    wins: c.seasonWins,
-    draws: c.seasonDraws,
-    losses: c.seasonLosses,
-    goalsFor: c.seasonGoalsFor,
-    goalsAgainst: c.seasonGoalsAgainst,
-    wonCup: cupWinner?.winnerClubId === c.id,
-    promoted: division === 2 && position <= PROMOTION_SLOTS,
-    relegated: division === 1 && position > standings.length - PROMOTION_SLOTS,
-    topScorerJson: JSON.stringify(topScorerByClub.get(c.id) ?? null),
-  }));
-  if (historyRows.length > 0) {
-    // The unique index makes a duplicated roll a no-op rather than an error.
-    await db.insert(seasonHistory).values(historyRows).onConflictDoNothing();
-  }
+    season: ended,
+    awards: seasonAwards({
+      topFlight: top,
+      allClubs: clubRows,
+      promoted: settled.filter((s) => s.promoted).map((s) => s.club.id),
+      cupWinnerId,
+      promotedBefore: new Set(promotedBefore.map((r) => r.clubId)),
+    }),
+  });
+  // Kasa kapanır, yeni sezon saygınlığa göre bir bütçeyle açılır. Ödül bunun
+  // üstüne gelir: geçen sezon kazanılan, yeni sezonda harcanır.
+  await resetClubBalances(
+    tx,
+    leagueId,
+    nextClubs.map((c) => ({ clubId: c.id, opensAtCents: seasonBudgetCents(c.prestige, c.division) })),
+  );
+  await postEntries(
+    tx,
+    leagueId,
+    top.slice(0, SEASON_PRIZES_CENTS.length).map((c, i) => ({
+      clubId: c.id,
+      kind: "prize" as const,
+      amountCents: SEASON_PRIZES_CENTS[i],
+      note: `Sezon ödülü, ${i + 1}. sıra`,
+    })),
+  );
 
-  // Reset club season stats
-  for (const c of clubRows) {
-    await db
-      .update(clubs)
-      .set({
-        seasonPoints: 0,
-        seasonWins: 0,
-        seasonDraws: 0,
-        seasonLosses: 0,
-        seasonGoalsFor: 0,
-        seasonGoalsAgainst: 0,
-      })
-      .where(eq(clubs.id, c.id));
-  }
-
-  // Any leftover loan rows (from before the loan feature was removed)
-  // get snapped home here so a half-migrated row can't become a free
-  // agent inside the borrower's club. Safe no-op when nothing matches.
-  const leftoverLoans = await db
-    .select()
-    .from(players)
-    .where(and(eq(players.leagueId, leagueId), sql`${players.loanOwnerClubId} IS NOT NULL`));
-  for (const lp of leftoverLoans) {
-    if (!lp.loanOwnerClubId) continue;
-    await db
-      .update(players)
-      .set({ clubId: lp.loanOwnerClubId, loanOwnerClubId: null, loanReturnsAt: null })
-      .where(eq(players.id, lp.id));
-  }
-
-  // Age + potential decay for every player. Retirement / free agency:
-  //  - Age ≥ 38 with overall < 78 → forced retirement (delete from DB).
-  //  - Age ≥ 40 → forced retirement regardless.
-  //  - Contract years 0 (after tick) → released as free agent (clubId=null).
-  const allPlayers = await db
-    .select()
-    .from(players)
-    .where(eq(players.leagueId, leagueId));
-  let retired = 0;
-  for (const p of allPlayers) {
-    const newAge = p.age + 1;
-
-    if (newAge >= 40 || (newAge >= 38 && p.overall < 78)) {
-      await db.delete(players).where(eq(players.id, p.id));
-      retired++;
-      continue;
-    }
-
-    /*
-      A summer older. Lads who are still short of their ceiling fill out on
-      their own, further if they were playing; from thirty the legs go first
-      and the rating follows. Both move the attributes, not only the headline:
-      the match reads the attributes, so a veteran whose number dropped while
-      his pace stayed put was no worse on the pitch.
-    */
-    const summer = summerChange({ ...p, age: newAge }, playedRecently(p.lastRatings));
-    const newOvr = Math.max(46, Math.min(99, p.overall + summer.overall));
-    let potDelta = 0;
-    if (newAge >= 30) potDelta = Math.random() < 0.4 ? -1 : 0;
-    const newPot = Math.max(newOvr, p.potential + potDelta);
-    const attrs = Object.fromEntries(
-      TRAINABLE.map((k) => [k, Math.max(20, Math.min(99, p[k] + (summer.attrs[k] ?? 0)))]),
-    ) as Record<TrainableAttr, number>;
-
-    // Re-price the player against what he has become. Nothing else in the
-    // game ever updated market value after the row was inserted, so a
-    // youngster who trained from 60 to 85 stayed priced as a 60 forever and
-    // a decayed veteran still cost his prime fee.
-    const newValue = marketValueCents(newOvr, newPot, newAge, p.position);
-    await db
-      .update(players)
-      .set({
-        age: newAge,
-        overall: newOvr,
-        potential: newPot,
-        ...attrs,
-        marketValueCents: newValue,
-        // No contract to tick down and nobody to lose for free. A player
-        // stays where he is until somebody buys him; the only way a squad
-        // changes between seasons is a transfer somebody chose to make.
-        goalsSeason: 0,
-        assistsSeason: 0,
-        yellowCardsSeason: 0,
-        redCardsSeason: 0,
-      })
-      .where(eq(players.id, p.id));
-  }
-  // Clear match-day state that must not survive the summer: nobody starts a
-  // new season injured, banned or exhausted.
-  await db
+  // ─── Oyuncular ───
+  // Kiralık dönemi kalktı; kalmış bir kiralık asıl kulübüne döner.
+  await tx
     .update(players)
-    .set({
-      status: sql`CASE WHEN ${players.status} IN ('injured','suspended') THEN 'active' ELSE ${players.status} END`,
-      injuryUntil: null,
-      suspensionMatchesLeft: 0,
-      fitness: 95,
-      lastRatings: "[]",
-    })
-    .where(eq(players.leagueId, leagueId));
+    .set({ clubId: sql`${players.loanOwnerClubId}`, loanOwnerClubId: null, loanReturnsAt: null })
+    .where(and(eq(players.leagueId, leagueId), sql`${players.loanOwnerClubId} IS NOT NULL`));
+  const roster = squad.map((p) => ({ ...p, clubId: p.loanOwnerClubId ?? p.clubId }));
+  const retired = roster.filter((p) => willRetire(p, ended));
+  const retiredIds = new Set(retired.map((p) => p.id));
+  const drifted = roster.filter(
+    (p) => !retiredIds.has(p.id) && !p.clubId && driftsAway(p.age + 1, p.potential),
+  );
+  const gone = new Set([...retiredIds, ...drifted.map((p) => p.id)]);
+  if (gone.size > 0) await tx.delete(players).where(inArray(players.id, [...gone]));
+  const stayed = roster.filter((p) => !gone.has(p.id));
+  const grown = stayed.map((p) => summerFor(p, shareOf(p)));
+  await updateRows(
+    tx,
+    players,
+    grown,
+    ["age", "overall", "potential", ...TRAINABLE, "marketValueCents"],
+    undefined,
+    // Kimse yeni sezona sakat, cezalı ya da yorgun başlamaz.
+    sql`status = (CASE WHEN players.status IN ('injured', 'suspended') THEN ${backTo}
+        ELSE players.status::text END)::player_status,
+      injury_until = NULL, suspension_matches_left = 0, fitness = 95, last_ratings = '[]',
+      goals_season = 0, assists_season = 0, yellow_cards_season = 0, red_cards_season = 0`,
+  );
+  // Yukarıda her değer yeniden hesaplandı: açık kalan ilan ve teklifler geçen
+  // sezonun fiyatını söylüyor (lib/jobs/market-reset.ts).
+  const market = await closeMarketForSeasonRoll(leagueId, tx, now);
 
-  /*
-    ── The books are closed ────────────────────────────────────────────────
+  const squads = new Map<string, DBPlayer[]>(clubRows.map((c) => [c.id, []]));
+  for (const p of stayed) if (p.clubId) squads.get(p.clubId)?.push(p);
+  const intake = seasonIntake({
+    leagueId,
+    clubs: clubRows,
+    squads,
+    taken: new Set(squad.map((p) => p.name)),
+  });
+  if (intake.rows.length > 0) await tx.insert(players).values(intake.rows);
 
-    Every club opens the new season with a fresh, prestige-scaled budget, and
-    nobody carries a balance across.
-
-    This is what replaces the wage bill. Money used to flow both ways — gate
-    receipts in, wages out, roughly level — and removing wages left it flowing
-    only one way. Left alone, every club would be sitting on billions by
-    season five and the transfer market would stop meaning anything, which is
-    precisely the failure the economy was rebalanced to fix in the first
-    place. Now a season is a self-contained financial run: earn it, spend it,
-    start again.
-
-    What CARRIES is everything the money bought — the squad, the players you
-    developed, the facilities, the trophies, the prestige that decides next
-    season's budget. What does not carry is the cash pile, because a cash pile
-    is not an achievement.
-
-    Written per club rather than as one statement because the amount depends
-    on each club's prestige, which was just updated above. It goes through
-    lib/money.ts like every other balance change — a reset is still a balance
-    change, and it still owes the ledger a row.
-  */
-  const budgetRows = await db
-    .select({ id: clubs.id, prestige: clubs.prestige })
-    .from(clubs)
-    .where(eq(clubs.leagueId, leagueId));
-  for (const c of budgetRows) {
-    await resetClubBalance(c.id, seasonBudgetCents(c.prestige));
-    // The prize lands ON TOP of the opening budget, not before it — see the
-    // note where prizeByClub is built.
-    const prize = prizeByClub.get(c.id);
-    if (prize) {
-      await creditClub(c.id, prize.amount, undefined, {
-        kind: "prize",
-        note: `Lig ${prize.rank}. sıra — sezon ödülü`,
-      });
-    }
-    await db
-      .update(clubs)
-      .set({
-        // Staff contracts run for a season. Rehiring each year makes the
-        // choice a live one rather than something decided once, in season
-        // one, and never revisited.
-        staffJson: null,
-        lastEconomyRunAt: null,
-      })
-      .where(eq(clubs.id, c.id));
-  }
-
-  // The market closes for the break. Every price above was just recomputed
-  // from each player's new overall/potential/age, so every listing and every
-  // open offer in this league is now quoting last season's valuation — see
-  // lib/jobs/market-reset.ts for why they are cleared rather than repriced.
-  const market = await closeMarketForSeasonRoll(leagueId);
-
-  // Youth intake — the other half of the lifecycle. Retirement used to
-  // delete players with nothing ever replacing them, so squads shrank every
-  // season until clubs could not field eleven.
-  const intake = await generateYouthIntake(leagueId, newSeason, clubRows);
-  const backfilled = await backfillThinSquads(leagueId, clubRows);
-
-  if (retired > 0 || intake.academy + backfilled > 0) {
-    await db.insert(feedEvents).values({
-      leagueId,
-      clubId: null,
-      eventType: "paper",
-      text: `Sezon sonu: ${retired} oyuncu emekli oldu, altyapıdan ${intake.academy + backfilled} genç çıktı.`,
-    });
-  }
-
-  // Promotion and relegation, after the season is on record and before the
-  // new calendar is drawn — the new fixture list must reflect who is in
-  // which division.
-  const swap = await applyPromotionRelegation(leagueId, clubRows, seasonFixtures);
-  // Re-read: clubRows still has the pre-swap divisions.
-  const clubRowsAfter = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, leagueId));
-
-  // Generate new fixtures. Schedule starts tomorrow to give users a day to breathe.
-  // Time-of-day comes from the league's matchTime ("HH:MM") instead of the
-  // previously hardcoded 21:00.
-  const now = new Date();
-  const fixtureRows: Array<typeof fixtures.$inferInsert> = [];
-  for (const division of [1, 2] as const) {
-    const divisionIds = clubRowsAfter
-      .filter((c) => c.division === division)
-      .map((c) => c.id);
-    if (divisionIds.length < 2) continue;
-    const rounds = roundRobin(divisionIds);
-    for (let r = 0; r < rounds.length; r++) {
-      // Day 1 is tomorrow, so the new season starts after a rest day.
-      const scheduled = matchKickoff(now, r + 1, league.matchTime, league.timeZone);
-      for (const m of rounds[r]) {
-        const home = clubRowsAfter.find((c) => c.id === m.home);
-        if (!home) continue;
-        fixtureRows.push({
-          leagueId,
-          seasonNumber: newSeason,
-          division,
-          weekNumber: r + 1,
-          homeClubId: m.home,
-          awayClubId: m.away,
-          venue: `${home.city} Arena`,
-          scheduledAt: scheduled,
-          status: "scheduled",
-        });
-      }
+  // ─── Arşiv ───
+  const memo = new Map<string, SeasonMemo>(
+    clubRows.map((c) => [c.id, { scorer: null, squad: {} }]),
+  );
+  for (const p of roster) {
+    const m = p.clubId && memo.get(p.clubId);
+    if (m && p.goalsSeason > (m.scorer?.goals ?? 0)) {
+      m.scorer = { name: p.name, goals: p.goalsSeason };
     }
   }
-  await db.insert(fixtures).values(fixtureRows);
-  const weeksInSeason = fixtureRows.reduce((m, f) => Math.max(m, f.weekNumber), 0);
+  const clubOf = new Map(stayed.map((p) => [p.id, p.clubId]));
+  for (const p of [...grown.map((g) => ({ ...g, clubId: clubOf.get(g.id) })), ...intake.rows]) {
+    const m = p.clubId && memo.get(p.clubId);
+    if (m) m.squad[p.id] = p.overall;
+  }
+  await tx
+    .insert(seasonHistory)
+    .values(
+      settled.map(({ club: c, rank, promoted, relegated }) => ({
+        leagueId,
+        seasonNumber: ended,
+        clubId: c.id,
+        division: c.division,
+        position: rank,
+        points: c.seasonPoints,
+        wins: c.seasonWins,
+        draws: c.seasonDraws,
+        losses: c.seasonLosses,
+        goalsFor: c.seasonGoalsFor,
+        goalsAgainst: c.seasonGoalsAgainst,
+        wonCup: cupWinnerId === c.id,
+        promoted,
+        relegated,
+        topScorerJson: JSON.stringify(memo.get(c.id)),
+      })),
+    )
+    .onConflictDoNothing();
 
-  // Abandon any cup tie from the season just gone that never got played —
-  // a slot whose feeder round never resolved would otherwise sit
-  // 'scheduled' with a past kick-off forever.
-  await db
+  // ─── Yeni takvim ───
+  // Eşi hiç belli olmamış bir kupa maçı "oynanacak" diye kalmasın.
+  await tx
     .update(cupFixtures)
     .set({ status: "finished" })
     .where(
       and(
         eq(cupFixtures.leagueId, leagueId),
-        eq(cupFixtures.seasonNumber, league.seasonNumber),
+        eq(cupFixtures.seasonNumber, ended),
         eq(cupFixtures.status, "scheduled"),
       ),
     );
+  const newSeason = ended + 1;
+  const weeks = await openCalendar(tx, league, newSeason, nextClubs, now);
 
-  // Assign new board goals + generate cup bracket for the new season.
-  await assignSeasonGoals(leagueId);
-  await generateCupBracket(leagueId, newSeason);
-
-  await db.insert(feedEvents).values({
-    leagueId,
-    clubId: null,
-    eventType: "paper",
-    text:
-      `Sezon ${newSeason} başladı — ${weeksInSeason} hafta, yeni fikstür çekildi.` +
-      (swap.promoted.length > 0
-        ? ` Süper Lig'e çıkanlar: ${swap.promoted.map((c) => c.name).join(", ")}.`
-        : ""),
+  // ─── Haberler ───
+  const news: Array<{ text: string; clubId?: string; eventType?: "morale" }> = [];
+  if (top[0]) {
+    news.push({
+      clubId: top[0].id,
+      text: `Sezon ${ended} şampiyonu ${top[0].name}! ${top[0].seasonPoints} puan.`,
+    });
+  }
+  for (const { club, fired } of settled) {
+    if (!fired) continue;
+    news.push({
+      clubId: club.id,
+      eventType: "morale",
+      text: `${club.name} yönetimi menajerle yollarını ayırdı, sezon hedefi tutmadı.`,
+    });
+  }
+  const list = (rows: typeof settled) => rows.map((s) => s.club.name).join(", ");
+  const relegated = settled.filter((s) => s.relegated);
+  const promoted = settled.filter((s) => s.promoted);
+  if (promoted.length > 0) {
+    news.push(
+      { text: `Süper Lig'e veda edenler: ${list(relegated)}.` },
+      { text: `Süper Lig'e yükselenler: ${list(promoted)}.` },
+    );
+  }
+  news.push({
+    text: `Sezon sonu: ${retired.length} oyuncu emekli oldu, altyapıdan ${intake.academy} genç çıktı.`,
   });
+  for (const c of nextClubs) {
+    if (!c.ownerUserId) continue;
+    const arrivals = intake.rows.filter((p) => p.clubId === c.id);
+    const leavers = retired.filter((p) => p.clubId === c.id).map((p) => p.name);
+    const parts = [
+      arrivals.length > 0 && `altyapıdan ${names(arrivals)} çıktı`,
+      leavers.length > 0 && `${leavers.join(", ")} futbolu bıraktı`,
+    ].filter(Boolean);
+    if (parts.length > 0) news.push({ clubId: c.id, text: `${c.name}: ${parts.join(", ")}.` });
+  }
+  news.push({ text: `Sezon ${newSeason} başladı. ${weeks} haftalık fikstür çekildi.` });
+  await tx.insert(feedEvents).values(
+    news.map(({ text, clubId, eventType }, i) => ({
+      leagueId,
+      clubId: clubId ?? null,
+      eventType: eventType ?? ("paper" as const),
+      text,
+      createdAt: new Date(now.getTime() + i),
+    })),
+  );
 
   return { rolled: true, newSeason, market };
 }

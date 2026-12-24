@@ -63,6 +63,13 @@
 export const STARTING_BALANCE_CENTS = 9_000_000_000; // €90M
 
 /**
+ * Alt ligin bütçesi. İki lig neredeyse aynı parayla açılırken üst ligin as
+ * oyuncuları alt lige satılıyor, üç sezonda aradaki güç farkı 8,6'dan 2,7'ye
+ * iniyordu.
+ */
+const SECOND_DIVISION_SHARE = 0.55;
+
+/**
  * The budget a club opens a season with.
  *
  * Prestige-scaled for the same reason match income is: a big club's squad
@@ -70,9 +77,10 @@ export const STARTING_BALANCE_CENTS = 9_000_000_000; // €90M
  * one and a fortune to the other. The spread is deliberately narrower than
  * the revenue spread — the league should be winnable from mid-table.
  */
-export function seasonBudgetCents(prestige: number): number {
+export function seasonBudgetCents(prestige: number, division: number): number {
   const p = Math.max(0, Math.min(100, prestige));
-  return Math.round(STARTING_BALANCE_CENTS * (0.6 + (p / 100) * 0.9));
+  const share = division === 1 ? 1 : SECOND_DIVISION_SHARE;
+  return Math.round(STARTING_BALANCE_CENTS * (0.6 + (p / 100) * 0.9) * share);
 }
 
 /**
@@ -200,6 +208,21 @@ function potentialWeight(age: number): number {
  */
 const POSITION_VALUE = { GK: 0.7, DEF: 0.93, MID: 1, FWD: 1.05 } as const;
 
+/**
+ * Gencin tavanı da para eder. Eğri yalnız bugünkü güce bakınca 17 yaşındaki
+ * 62/88'lik bir yetenek yedek fiyatına satılıyor, iki sezon sonra yirmi katına
+ * çıkıyordu. Değer, yetişmiş hâlinin yaşa göre bir payından aşağı inmez.
+ */
+const YOUTH_SHARE: Record<number, number> = { 17: 0.1, 18: 0.14, 19: 0.18, 20: 0.24, 21: 0.3 };
+
+const youthFloorEur = (overall: number, potential: number, age: number): number =>
+  age > 21
+    ? 0
+    : YOUTH_SHARE[Math.max(17, age)] *
+      Math.pow(Math.max(0, Math.max(overall, potential - 4) - 58), 3.6) *
+      400 *
+      1.2;
+
 export function marketValueCents(
   overall: number,
   potential: number,
@@ -207,14 +230,16 @@ export function marketValueCents(
   position?: keyof typeof POSITION_VALUE,
 ): number {
   const headroom = Math.max(0, potential - overall);
+  const today =
+    Math.pow(Math.max(0, overall - 58), 3.6) *
+    400 *
+    ageFactor(age) *
+    (1 + headroom * potentialWeight(age));
   const valueEur = Math.max(
     300_000,
     Math.round(
-      Math.pow(Math.max(0, overall - 58), 3.6) *
-        400 *
-        ageFactor(age) *
-        (position ? POSITION_VALUE[position] : 1) *
-        (1 + headroom * potentialWeight(age)),
+      Math.max(today, youthFloorEur(overall, potential, age)) *
+        (position ? POSITION_VALUE[position] : 1),
     ),
   );
   return valueEur * 100;

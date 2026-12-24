@@ -1,23 +1,22 @@
 import type { Metadata, Viewport } from "next";
-import { Manrope } from "next/font/google";
+import { SavedLook } from "@/components/tweaks/saved-look";
+import { manrope } from "./fonts";
 import "./globals.css";
 // After globals: the craft layer restates a few base rules (nav pill, glass
 // light) and has to win on source order. Imported here, not via CSS @import —
 // Turbopack kept serving a stale bundle without the @import'ed file.
 import "./craft.css";
 
-const manrope = Manrope({
-  variable: "--font-manrope",
-  subsets: ["latin", "latin-ext"],
-  display: "swap",
-});
+// Vercel canlı alan adını derlemede verir; paylaşım görselinin adresi ondan
+// kurulur.
+const HOST = process.env.VERCEL_PROJECT_PRODUCTION_URL ?? "elevenforge.com";
 
 export const metadata: Metadata = {
-  title: "ElevenForge: 36 Kulüp. 2 Lig. 1 Efsane.",
+  title: { default: "ElevenForge: 36 Kulüp. 2 Lig. 1 Efsane.", template: "%s | ElevenForge" },
   description:
     "Arkadaşlarınla kurduğun sosyal futbol menajerlik ligi. Her gün ligin seçtiği saatte maçlar, canlı anlatım, transfer pazarı ve taktik tahtası.",
   applicationName: "ElevenForge",
-  metadataBase: new URL("https://elevenforge.com"),
+  metadataBase: new URL(`https://${HOST}`),
   openGraph: {
     title: "ElevenForge: 36 Kulüp. 2 Lig. 1 Efsane.",
     description:
@@ -35,7 +34,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#04070d",
+  themeColor: "#0b0d12",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -81,7 +80,10 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <SavedLook />
+        {children}
+      </body>
     </html>
   );
 }

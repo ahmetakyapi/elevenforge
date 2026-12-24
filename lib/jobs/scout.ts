@@ -1,42 +1,36 @@
 /**
- * Scout mechanics:
- *  - sendScout(clubId, params) creates a scout that returns in 2-3h with 3-5
- *    candidates. It was eight hours, which is most of a waking day: send one
- *    in the evening and the report was there the next night, so scouting
- *    happened at most once a day and could not be part of a session. A chief
- *    scout on the payroll now buys speed as well as extra candidates.
- *  - processScoutReturns() activates scouts whose returnsAt has passed, generating
- *    new Player rows (not yet attached to a club) tagged with resultsJson.
- *  - claimScoutPlayer(callerClubId, scoutId, playerIdx) attaches the player to
- *    the club, after checking the scout actually belongs to the caller.
+ * Kaşifler: gönder, dönenleri raporla, rapordaki adaylardan birini imzala.
+ *
+ * Bir kaşif üç saatte döner, baş kaşifin her kademesi yarım saat kısaltır. Rapor
+ * üç adaydır ve biri imzalanır: satın alabileceğin bir forvet, belki yıldız
+ * olacak bir genç, sıradan bir yedek.
  */
-import { and, eq, lt, lte } from "drizzle-orm";
-import { db } from "@/lib/db";
-import { debitClub } from "@/lib/money";
+import { and, asc, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import { attributesFor } from "@/lib/attributes";
-import { generatePlayer, inventName, rollSecondaryRoles } from "@/lib/player-gen";
-import { seasonProgress } from "@/lib/market-quality";
-import {
-  findScoutCandidates,
-  type ScoutPoolPlayer,
-} from "@/lib/scout-pool";
+import { db } from "@/lib/db";
+import { updateRows, withRetry } from "@/lib/db-batch";
 import { marketValueCents } from "@/lib/economy";
+import { seasonProgress } from "@/lib/market-quality";
+import { debitClub } from "@/lib/money";
+import { freshName, generatePlayer, rollSecondaryRoles } from "@/lib/player-gen";
+import { pushScoutReports } from "@/lib/push-dispatch";
+import { clubs, feedEvents, leagues, players, scouts, transferHistory } from "@/lib/schema";
+import { findScoutCandidates, type ScoutPoolPlayer } from "@/lib/scout-pool";
 import { parseStaffJson } from "@/lib/staff";
-import {
-  transferWindow,
-  windowClosedError,
-} from "@/lib/transfer-window";
-import { feedEvents, leagues, players, scouts, clubs, transferHistory } from "@/lib/schema";
-import { freeJerseyNumber } from "@/lib/transfer-move";
+import { transferWindow, windowClosedError } from "@/lib/transfer-window";
 import type { Position } from "@/types";
 
-const CLAIM_WINDOW_MS = 48 * 3600 * 1000;
-
-// The real-footballer pool moved to lib/scout-pool.ts, where each name
-// carries its actual date of birth, position and role. It used to be a bare
-// list of names here and everything else about the player was rolled at
-// random — so a report could offer a 31-year-old Lamine Yamal. See that
-// file's header for the rules on editing it.
+/**
+ * Raporun geçerli kaldığı süre. İki transfer dönemi arası en çok on beş maç
+ * günü sürer; dönem kapalıyken gelen rapor bir sonraki dönemi görmeli.
+ */
+const REPORT_DAYS = 21;
+const CANDIDATES_PER_REPORT = 3;
+const TRIP_HOURS = 3;
+const HOURS_PER_TIER = 0.5;
+const MAX_IN_FIELD = 3;
+const SCOUT_FEE_CENTS = 50_000_000;
+const POSITIONS: readonly Position[] = ["GK", "DEF", "MID", "FWD"];
 
 type ScoutCandidate = {
   name: string;
@@ -53,51 +47,27 @@ type ScoutCandidate = {
   defending: number;
   physical: number;
   goalkeeping: number;
-  /**
-   * True when this is a real footballer carried from lib/scout-pool.ts with
-   * his actual age and position. The report shows the difference, because a
-   * name the manager recognises is only worth showing if he can trust what
-   * is printed next to it.
-   */
+  /** Gerçek futbolcu: yaşı ve mevkisi lib/scout-pool.ts içindeki kaydından gelir. */
   real?: boolean;
   marketValueCents: number;
 };
 
 /**
- * How far up the game the club's scouting department can see.
+ * Kulübün kaşif ekibinin görebildiği seviye.
  *
- * A flat 68-80 before, for every scout in every week of every season. That
- * made scouting a fixed-price commodity: you always knew roughly what came
- * back, so there was no reason to send one at any particular moment and no
- * reason to pay for a chief scout.
- *
- * Now the chief scout buys ACCESS. A club with nobody in the role is not told
- * about Kylian Mbappé — not because Mbappé is randomly unavailable, but
- * because nobody at the club is watching that level of football. That reads
- * as a reason to hire someone, which "+1 candidate per report" never did.
- *
- * Season progress widens the window too, on the same curve the transfer
- * market uses, so a scout and a listing in the same week are offering players
- * from the same world.
+ * Baş kaşif erişim satın alır: bu görevde kimse yokken en üst seviyedeki isimler
+ * rapora girmez, çünkü o ligi izleyen kimse yoktur. Sezon ilerledikçe pencere
+ * pazarla aynı eğride genişler. Raporların sekizde biri beklenenden iyi çıkar.
  */
-function scoutReach(
-  scoutTier: number,
-  weekProgress: number,
-  r: () => number,
-): { minOverall: number; maxOverall: number; tier: number } {
-  const base = 0.34 + scoutTier * 0.11 + weekProgress * 0.22;
-  // A long right tail: most reports are solid, a few are the reason you keep
-  // sending scouts out.
+function scoutReach(tier: number, progress: number, r: () => number) {
+  const base = 0.34 + tier * 0.11 + progress * 0.22;
   const luck = r() < 0.12 ? 0.28 * r() + 0.1 : (r() - 0.5) * 0.22;
-  const tier = Math.max(0.08, Math.min(1, base + luck));
-  const maxOverall = Math.round(70 + tier * 25); // 72 … 95
-  return { minOverall: Math.max(66, maxOverall - 10), maxOverall, tier };
+  const band = Math.max(0.08, Math.min(1, base + luck));
+  const maxOverall = Math.round(70 + band * 25);
+  return { minOverall: Math.max(66, maxOverall - 10), maxOverall, tier: band };
 }
 
-/** Turn a real pool entry into a candidate, attributes and price included. */
 function realCandidate(p: ScoutPoolPlayer): ScoutCandidate {
-  const attrs = attributesFor(p.overall, p.role);
-  const value = marketValueCents(p.overall, p.potential, p.age, p.position);
   return {
     name: p.name,
     nat: p.nat,
@@ -107,56 +77,51 @@ function realCandidate(p: ScoutPoolPlayer): ScoutCandidate {
     age: p.age,
     overall: p.overall,
     potential: p.potential,
-    ...attrs,
+    ...attributesFor(p.overall, p.role),
     real: true,
-    marketValueCents: value,
+    marketValueCents: marketValueCents(p.overall, p.potential, p.age, p.position),
   };
 }
 
 /**
- * Invent one, for when the pool has nobody left who fits the brief.
- *
- * Deliberately given a made-up name rather than borrowing a real one: a real
- * name comes with real facts attached, and the moment we invent an age for a
- * player the manager recognises, the whole report stops being trustworthy.
+ * Tarife uyan gerçek oyuncu kalmadıysa uydurulan aday. Adı da uydurmadır:
+ * tanınan bir ada yanlış yaş yazıldığı an bütün rapor inandırıcılığını yitirir.
  */
 function inventedCandidate(
   position: Position,
-  ageRange: [number, number],
+  nation: string,
+  ages: [number, number],
   tier: number,
+  taken: Set<string>,
 ): ScoutCandidate {
-  const { name, nat } = inventName();
-  const age =
-    ageRange[0] + Math.floor(Math.random() * (ageRange[1] - ageRange[0] + 1));
-  const p = generatePlayer({ name, nationality: nat, position, age, tier });
-  return {
-    name: p.name,
-    nat: p.nationality,
-    position: p.position,
-    role: p.role,
-    secondaryRoles: p.secondaryRoles,
-    age: p.age,
-    overall: p.overall,
-    potential: p.potential,
-    pace: p.pace,
-    shooting: p.shooting,
-    passing: p.passing,
-    defending: p.defending,
-    physical: p.physical,
-    goalkeeping: p.goalkeeping,
-    real: false,
-    marketValueCents: p.marketValueCents,
-  };
+  const named = freshName(taken, Math.random, undefined, nation);
+  const { nationality, ...player } = generatePlayer({
+    name: named.name,
+    nationality: named.nat,
+    position,
+    age: ages[0] + Math.floor(Math.random() * (ages[1] - ages[0] + 1)),
+    quality: tier,
+  });
+  return { ...player, nat: nationality, real: false };
 }
 
-/**
- * Base wait for a scout, in hours. Each chief-scout tier takes half an hour
- * off, so a tier-3 scout reports back in 90 minutes — fast enough that hiring
- * one visibly changes how the screen feels to use.
- */
-const SCOUT_BASE_HOURS = 3;
-const SCOUT_HOURS_PER_TIER = 0.5;
+function readReport(raw: string | null): ScoutCandidate[] | null {
+  try {
+    const list = JSON.parse(raw ?? "[]") as ScoutCandidate[];
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
 
+type Refused = { ok: false; error: string };
+
+/** Yazılanı geri almak için işlemin içinden atılır, dışarıda cevaba çevrilir. */
+class Refusal extends Error {}
+
+const refuse = (error: string): Refused => ({ ok: false, error });
+
+/** Ücreti keser, kaşifi yola çıkarır: ikisi birlikte olur ya da hiçbiri. */
 export async function sendScout(params: {
   leagueId: string;
   clubId: string;
@@ -164,291 +129,256 @@ export async function sendScout(params: {
   targetPosition: Position | "ANY";
   ageMin: number;
   ageMax: number;
-}) {
-  const [club] = await db
-    .select({ staffJson: clubs.staffJson })
-    .from(clubs)
-    .where(eq(clubs.id, params.clubId));
-  const tier = parseStaffJson(club?.staffJson ?? null).scout?.tier ?? 0;
-  const hours = Math.max(1, SCOUT_BASE_HOURS - tier * SCOUT_HOURS_PER_TIER);
-  const returnsAt = new Date(Date.now() + hours * 3600 * 1000);
-  const [row] = await db
-    .insert(scouts)
-    .values({ ...params, returnsAt })
-    .returning();
-  return row;
+}): Promise<{ ok: true; scoutId: string } | Refused> {
+  try {
+    return await db.transaction(async (tx) => {
+      // Kasadan para kesen ifade kulüp satırını kilitler: aynı anda basılan iki
+      // düğmeden ikincisi sayımı birincinin yolladığı kaşifle yapar.
+      const paid = await debitClub(params.clubId, SCOUT_FEE_CENTS, tx, {
+        kind: "scout",
+        note: "Kaşif görevi",
+      });
+      if (!paid) throw new Refusal("Bütçe yetersiz.");
+      const inField = await tx
+        .select({ id: scouts.id })
+        .from(scouts)
+        .where(and(eq(scouts.clubId, params.clubId), eq(scouts.status, "active")));
+      if (inField.length >= MAX_IN_FIELD) {
+        throw new Refusal("Aynı anda en fazla 3 kaşif gönderebilirsin.");
+      }
+      const [club] = await tx
+        .select({ staffJson: clubs.staffJson })
+        .from(clubs)
+        .where(eq(clubs.id, params.clubId));
+      const tier = parseStaffJson(club?.staffJson ?? null).scout?.tier ?? 0;
+      const hours = Math.max(1, TRIP_HOURS - tier * HOURS_PER_TIER);
+      const [row] = await tx
+        .insert(scouts)
+        .values({ ...params, returnsAt: new Date(Date.now() + hours * 3600 * 1000) })
+        .returning();
+      return { ok: true as const, scoutId: row.id };
+    });
+  } catch (err) {
+    if (err instanceof Refusal) return refuse(err.message);
+    throw err;
+  }
 }
 
-export async function processScoutReturns(opts: { leagueId?: string } = {}) {
-  const now = new Date();
-
-  // Expire any returned scouts whose 48h claim window has passed.
-  const claimCutoff = new Date(now.getTime() - CLAIM_WINDOW_MS);
-  const stale = await db
-    .select()
-    .from(scouts)
+/** Dönme saati gelen kaşiflerin raporunu yazar. */
+export async function processScoutReturns(
+  opts: { leagueId?: string; now?: Date } = {},
+): Promise<{ returned: number }> {
+  const now = opts.now ?? new Date();
+  const scope = opts.leagueId ? eq(scouts.leagueId, opts.leagueId) : undefined;
+  await db
+    .update(scouts)
+    .set({ status: "expired" })
     .where(
-      opts.leagueId
-        ? and(
-            eq(scouts.leagueId, opts.leagueId),
-            eq(scouts.status, "returned"),
-            lt(scouts.returnsAt, claimCutoff),
-          )
-        : and(
-            eq(scouts.status, "returned"),
-            lt(scouts.returnsAt, claimCutoff),
-          ),
+      and(
+        scope,
+        eq(scouts.status, "returned"),
+        lt(scouts.returnsAt, new Date(now.getTime() - REPORT_DAYS * 24 * 3600 * 1000)),
+      ),
     );
-  for (const s of stale) {
-    await db
-      .update(scouts)
-      .set({ status: "expired" })
-      .where(eq(scouts.id, s.id));
+
+  const due = await db
+    .select({
+      scout: scouts,
+      clubName: clubs.name,
+      owner: clubs.ownerUserId,
+      staffJson: clubs.staffJson,
+      weekNumber: leagues.weekNumber,
+      seasonLength: leagues.seasonLength,
+    })
+    .from(scouts)
+    .innerJoin(clubs, eq(clubs.id, scouts.clubId))
+    .innerJoin(leagues, eq(leagues.id, scouts.leagueId))
+    .where(and(scope, eq(scouts.status, "active"), lte(scouts.returnsAt, now)))
+    .orderBy(asc(scouts.returnsAt));
+  if (due.length === 0) return { returned: 0 };
+
+  /*
+    Ligde oynayan ya da başka bir raporda duran isim ikinci kez yazılmaz. Aynı
+    ligin iki kulübü aynı yıldızı ayrı raporlardan imzalarsa ligde ondan iki
+    tane olurdu.
+  */
+  const leagueIds = [...new Set(due.map((d) => d.scout.leagueId))];
+  const [roster, open] = await Promise.all([
+    db
+      .select({ leagueId: players.leagueId, name: players.name })
+      .from(players)
+      .where(inArray(players.leagueId, leagueIds)),
+    db
+      .select({ leagueId: scouts.leagueId, resultsJson: scouts.resultsJson })
+      .from(scouts)
+      .where(and(inArray(scouts.leagueId, leagueIds), eq(scouts.status, "returned"))),
+  ]);
+  const takenIn = new Map(leagueIds.map((id) => [id, new Set<string>()]));
+  for (const p of roster) takenIn.get(p.leagueId)!.add(p.name);
+  for (const s of open) {
+    for (const c of readReport(s.resultsJson) ?? []) takenIn.get(s.leagueId)!.add(c.name);
   }
 
-  const active = await db
-    .select()
-    .from(scouts)
-    .where(
-      opts.leagueId
-        ? and(
-            eq(scouts.leagueId, opts.leagueId),
-            eq(scouts.status, "active"),
-            lte(scouts.returnsAt, now),
-          )
-        : and(eq(scouts.status, "active"), lte(scouts.returnsAt, now)),
-    );
-
-  for (const s of active) {
-    // A hired Baş Kaşif buys both more candidates and better ones.
-    const [club] = await db
-      .select({ staffJson: clubs.staffJson })
-      .from(clubs)
-      .where(eq(clubs.id, s.clubId));
-    const scoutTier = parseStaffJson(club?.staffJson ?? null).scout?.tier ?? 0;
-    // Late-season reports are stronger, on the same curve the transfer market
-    // uses — a scout and a listing in the same week should be offering players
-    // from the same world.
-    const [lgRow] = await db
-      .select({
-        weekNumber: leagues.weekNumber,
-        seasonLength: leagues.seasonLength,
-      })
-      .from(leagues)
-      .where(eq(leagues.id, s.leagueId));
-    const progress = lgRow ? seasonProgress(lgRow) : 0;
-    const positions: Position[] =
-      s.targetPosition === "ANY"
-        ? ["GK", "DEF", "MID", "FWD"]
-        : [s.targetPosition];
-
-    /*
-      Three candidates, and you sign one of them.
-
-      It was 3-5 plus the staff tier, which meant a club with a gold chief
-      scout got eight names and picked the best — so the choice made itself
-      and the report was a formality. Three is a decision: a striker you can
-      afford, a teenager who might become one, and a squad player, and you
-      only get one.
-
-      The exclusion set is the whole league's roster PLUS everyone already
-      named in this club's other reports. Three scouts in the field at once
-      have to come back with three different shortlists or they are one
-      shortlist printed three times.
-    */
-    const taken = new Set(
-      (
-        await db
-          .select({ name: players.name })
-          .from(players)
-          .where(eq(players.leagueId, s.leagueId))
-      ).map((r) => r.name),
-    );
-    const siblingReports = await db
-      .select({ resultsJson: scouts.resultsJson })
-      .from(scouts)
-      .where(and(eq(scouts.clubId, s.clubId), eq(scouts.status, "returned")));
-    for (const sib of siblingReports) {
-      try {
-        for (const c of JSON.parse(sib.resultsJson ?? "[]") as Array<{
-          name?: string;
-        }>) {
-          if (c?.name) taken.add(c.name);
-        }
-      } catch {
-        /* unreadable sibling report — nothing to exclude from it */
-      }
-    }
-
-    const CANDIDATES_PER_REPORT = 3;
-    const results: ScoutCandidate[] = [];
-    for (let i = 0; i < CANDIDATES_PER_REPORT; i++) {
-      const pos = positions[Math.floor(Math.random() * positions.length)];
-      const reach = scoutReach(scoutTier, progress, Math.random);
-      const real = findScoutCandidates({
-        nat: s.targetNationality,
-        position: pos,
-        ageMin: s.ageMin,
-        ageMax: s.ageMax,
-        minOverall: reach.minOverall,
-        maxOverall: reach.maxOverall,
-        exclude: taken,
-        today: now,
-      });
-      // Real names first — they are the reason a scout screen is interesting.
-      // Only when the brief matches nobody left in the pool does the report
-      // fall back to an invented player.
+  const reports = due.map((d) => {
+    const { scout } = d;
+    const taken = takenIn.get(scout.leagueId)!;
+    const tier = parseStaffJson(d.staffJson).scout?.tier ?? 0;
+    const target = scout.targetPosition as Position | "ANY";
+    const candidates = Array.from({ length: CANDIDATES_PER_REPORT }, () => {
+      const reach = scoutReach(tier, seasonProgress(d), Math.random);
+      const search = (minOverall: number) =>
+        findScoutCandidates({
+          nat: scout.targetNationality,
+          position: target,
+          ageMin: scout.ageMin,
+          ageMax: scout.ageMax,
+          minOverall,
+          maxOverall: reach.maxOverall,
+          exclude: taken,
+          today: now,
+        });
+      // Aralıkta kimse yoksa daha zayıf gerçek oyuncu, uydurma isimden iyidir.
+      const inRange = search(reach.minOverall);
+      const real = inRange.length > 0 ? inRange : search(0);
+      const position = target === "ANY" ? POSITIONS[Math.floor(Math.random() * POSITIONS.length)] : target;
       const candidate =
         real.length > 0
           ? realCandidate(real[Math.floor(Math.random() * real.length)])
-          : inventedCandidate(pos, [s.ageMin, s.ageMax], reach.tier);
+          : inventedCandidate(
+              position,
+              scout.targetNationality,
+              [scout.ageMin, scout.ageMax],
+              reach.tier,
+              taken,
+            );
       taken.add(candidate.name);
-      results.push(candidate);
-    }
-    const count = results.length;
-
-    await db
-      .update(scouts)
-      .set({ status: "returned", resultsJson: JSON.stringify(results) })
-      .where(eq(scouts.id, s.id));
-
-    await db.insert(feedEvents).values({
-      leagueId: s.leagueId,
-      clubId: s.clubId,
-      eventType: "scout",
-      text: `Kaşif ${count} adayla döndü.`,
+      return candidate;
     });
-    // Best-effort push to club owner
-    const { dispatchScoutPush } = await import("@/lib/push-dispatch");
-    await dispatchScoutPush({ scoutId: s.id }).catch(() => {});
-  }
-
-  return { returned: active.length };
+    return { id: scout.id, status: "returned" as const, resultsJson: JSON.stringify(candidates) };
+  });
+  const returned = await updateRows(
+    db,
+    scouts,
+    reports,
+    ["status", "resultsJson"],
+    sql`${scouts.status} = 'active'`,
+  );
+  if (returned === 0) return { returned: 0 };
+  await db.insert(feedEvents).values(
+    due.map((d) => ({
+      leagueId: d.scout.leagueId,
+      clubId: d.scout.clubId,
+      eventType: "scout" as const,
+      text: `Kaşif ${CANDIDATES_PER_REPORT} adayla döndü.`,
+    })),
+  );
+  await pushScoutReports(due.map((d) => ({ name: d.clubName, ownerUserId: d.owner })));
+  return { returned };
 }
 
 /**
- * Sign one of a returned scout's candidates.
+ * Rapordaki adaylardan birini imzalar.
  *
- * `callerClubId` is derived from the session by the caller and is mandatory:
- * without it any authenticated user could pass someone else's scoutId and
- * charge that club for a player it never asked for.
- *
- * The scout row doubles as the idempotency token — it is flipped to "claimed"
- * with a conditional UPDATE *before* anything is bought, so two concurrent
- * clicks cannot both sign a candidate.
+ * `callerClubId` oturumdan gelir ve şarttır: yoksa bir başkasının kaşif kimliğini
+ * gönderen kişi o kulübe istemediği bir oyuncunun parasını ödetirdi. Rapor, para
+ * ve oyuncu aynı işlemde yazılır; biri olmazsa hiçbiri olmaz.
  */
 export async function claimScoutPlayer(
   callerClubId: string,
   scoutId: string,
   candidateIndex: number,
-): Promise<{ ok: true; playerId: string } | { ok: false; error: string }> {
-  const s = (await db.select().from(scouts).where(eq(scouts.id, scoutId)).limit(1))[0];
-  if (!s) return { ok: false, error: "Geçersiz kaşif" };
-  if (s.clubId !== callerClubId) {
-    return { ok: false, error: "Bu kaşif senin değil." };
-  }
-  if (s.status !== "returned") return { ok: false, error: "Geçersiz kaşif" };
-
-  // Claiming a scouted player adds him to the squad and charges the club for
-  // him — that is an acquisition, whatever the route, so it waits for the
-  // window like every other one. The scout may still RETURN and its report may
-  // still be read while closed; only the signing waits.
-  const [lg] = await db
+): Promise<{ ok: true; playerId: string } | Refused> {
+  const [row] = await db
     .select({
+      scout: scouts,
       weekNumber: leagues.weekNumber,
       seasonLength: leagues.seasonLength,
     })
-    .from(leagues)
-    .where(eq(leagues.id, s.leagueId));
-  if (lg) {
-    const w = transferWindow(lg);
-    if (!w.open) return windowClosedError(w);
-  }
-  if (!s.resultsJson) return { ok: false, error: "Aday yok" };
-  let candidates: ScoutCandidate[] = [];
-  try {
-    const parsed = JSON.parse(s.resultsJson) as ScoutCandidate[];
-    if (Array.isArray(parsed)) candidates = parsed;
-  } catch {
-    return { ok: false, error: "Kaşif raporu okunamadı." };
-  }
-  if (!Number.isInteger(candidateIndex)) {
-    return { ok: false, error: "Aday bulunamadı" };
-  }
-  const c = candidates[candidateIndex];
-  if (!c) return { ok: false, error: "Aday bulunamadı" };
-
-  // Claim the scout first — losing this race means someone already signed.
-  const claimed = await db
-    .update(scouts)
-    .set({ status: "claimed" })
-    .where(and(eq(scouts.id, scoutId), eq(scouts.status, "returned")))
-    .returning();
-  if (claimed.length === 0) {
-    return { ok: false, error: "Bu kaşif raporu zaten kullanıldı." };
-  }
-
-  // Atomic, overdraft-proof debit. On refusal, hand the scout back so the
-  // user can try again once they can afford the fee.
-  const paid = await debitClub(s.clubId, c.marketValueCents, undefined, {
-    kind: "scout",
-    note: c.name,
-  });
-  if (!paid) {
-    await db
-      .update(scouts)
-      .set({ status: "returned" })
-      .where(eq(scouts.id, scoutId));
-    return { ok: false, error: "Bütçe yetersiz" };
-  }
-
-  const [p] = await db
-    .insert(players)
-    .values({
-      leagueId: s.leagueId,
-      clubId: s.clubId,
-      name: c.name,
-      position: c.position,
-      role: c.role,
-      age: c.age,
-      nationality: c.nat,
-      overall: c.overall,
-      potential: c.potential,
-      // The attributes are carried on the candidate, not re-rolled here.
-      // Re-rolling would mean the player you signed was not the player the
-      // report described — the scout's whole job is to tell you in advance
-      // what you are getting. Reports written before candidates carried
-      // attributes fall back to a fresh roll, which is still far better than
-      // the schema defaults of 60/30 they would otherwise land on.
-      ...(typeof c.pace === "number"
-        ? {
-            pace: c.pace,
-            shooting: c.shooting,
-            passing: c.passing,
-            defending: c.defending,
-            physical: c.physical,
-            goalkeeping: c.goalkeeping,
-          }
-        : attributesFor(c.overall, c.role)),
-      secondaryRoles: JSON.stringify(c.secondaryRoles ?? []),
-      marketValueCents: c.marketValueCents,
-      jerseyNumber: await freeJerseyNumber(s.clubId),
-    })
-    .returning();
-  // On the books like every other signing, so his page shows where he came
-  // from and nobody can flip him to a bot for more than he cost this week.
-  await db.insert(transferHistory).values({
-    leagueId: s.leagueId,
-    playerId: p.id,
-    fromClubId: null,
-    toClubId: s.clubId,
-    priceCents: c.marketValueCents,
-  });
-
-  await db
-    .update(scouts)
-    .set({ claimedPlayerId: p.id })
+    .from(scouts)
+    .innerJoin(leagues, eq(leagues.id, scouts.leagueId))
     .where(eq(scouts.id, scoutId));
+  if (!row) return refuse("Geçersiz kaşif");
+  const { scout } = row;
+  if (scout.clubId !== callerClubId) return refuse("Bu kaşif senin değil.");
+  if (scout.status === "claimed") return refuse("Bu kaşif raporu zaten kullanıldı.");
+  if (scout.status !== "returned") return refuse("Geçersiz kaşif");
+  // Rapor her zaman okunur, imza transfer dönemini bekler.
+  const window = transferWindow(row);
+  if (!window.open) return windowClosedError(window);
+  if (!scout.resultsJson) return refuse("Aday yok");
+  const candidates = readReport(scout.resultsJson);
+  if (!candidates) return refuse("Kaşif raporu okunamadı.");
+  const c = Number.isInteger(candidateIndex) ? candidates[candidateIndex] : undefined;
+  if (!c) return refuse("Aday bulunamadı");
 
-  return { ok: true, playerId: p.id };
+  try {
+    return await withRetry(() =>
+      db.transaction(async (tx) => {
+        const claimed = await tx
+          .update(scouts)
+          .set({ status: "claimed" })
+          .where(and(eq(scouts.id, scoutId), eq(scouts.status, "returned")))
+          .returning();
+        if (claimed.length === 0) throw new Refusal("Bu kaşif raporu zaten kullanıldı.");
+        const paid = await debitClub(scout.clubId, c.marketValueCents, tx, {
+          kind: "scout",
+          note: c.name,
+        });
+        if (!paid) throw new Refusal("Bütçe yetersiz");
+        const [namesake] = await tx
+          .select({ id: players.id })
+          .from(players)
+          .where(and(eq(players.leagueId, scout.leagueId), eq(players.name, c.name)))
+          .limit(1);
+        if (namesake) {
+          throw new Refusal(`${c.name} bu arada ligde bir kulübe katıldı. Başka bir aday seç.`);
+        }
+        const [signed] = await tx
+          .insert(players)
+          .values({
+            leagueId: scout.leagueId,
+            clubId: scout.clubId,
+            name: c.name,
+            position: c.position,
+            role: c.role,
+            age: c.age,
+            nationality: c.nat,
+            overall: c.overall,
+            potential: c.potential,
+            // Rapor ne yazdıysa o oyuncu gelir. Nitelik taşımayan çok eski
+            // raporlarda reytinge göre üretilir.
+            ...(typeof c.pace === "number"
+              ? {
+                  pace: c.pace,
+                  shooting: c.shooting,
+                  passing: c.passing,
+                  defending: c.defending,
+                  physical: c.physical,
+                  goalkeeping: c.goalkeeping,
+                }
+              : attributesFor(c.overall, c.role)),
+            secondaryRoles: JSON.stringify(c.secondaryRoles ?? []),
+            marketValueCents: c.marketValueCents,
+            jerseyNumber: sql`(SELECT MIN(n) FROM generate_series(1, 99) AS n
+              WHERE n NOT IN (SELECT jersey_number FROM players
+                WHERE club_id = ${scout.clubId}::uuid AND jersey_number IS NOT NULL))`,
+          })
+          .returning();
+        // Deftere geçer: nereden geldiği sayfasında görünür, bu hafta alındığı
+        // fiyatın üstüne bir bota satılamaz.
+        await tx.insert(transferHistory).values({
+          leagueId: scout.leagueId,
+          playerId: signed.id,
+          fromClubId: null,
+          toClubId: scout.clubId,
+          priceCents: c.marketValueCents,
+        });
+        await tx.update(scouts).set({ claimedPlayerId: signed.id }).where(eq(scouts.id, scoutId));
+        return { ok: true as const, playerId: signed.id };
+      }),
+    );
+  } catch (err) {
+    if (err instanceof Refusal) return refuse(err.message);
+    throw err;
+  }
 }

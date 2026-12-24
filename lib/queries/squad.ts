@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { secondaryRolesOf } from "@/lib/formations";
 import { players } from "@/lib/schema";
 import type { LeagueContext } from "@/lib/session";
 import type { Player } from "@/types";
@@ -9,7 +10,7 @@ import type { Player } from "@/types";
  * squad-ui.tsx (so the existing UI works without refactoring every prop).
  */
 /** Sakatın döneceği gün, cezalının bekleyeceği maç. */
-function outFor(p: { status: string; injuryUntil: Date | null; suspensionMatchesLeft: number }): string | undefined {
+export function outFor(p: { status: string; injuryUntil: Date | null; suspensionMatchesLeft: number }): string | undefined {
   if (p.status === "suspended") return `${Math.max(1, p.suspensionMatchesLeft)} maç`;
   if (p.status !== "injured" || !p.injuryUntil) return undefined;
   const days = Math.ceil((new Date(p.injuryUntil).getTime() - Date.now()) / 86_400_000);
@@ -28,17 +29,12 @@ export async function loadSquad(ctx: LeagueContext): Promise<Player[]> {
       const parsed = JSON.parse(p.lastRatings);
       if (Array.isArray(parsed)) form = parsed;
     } catch {}
-    let secondaryRoles: string[] = [];
-    try {
-      const parsed = JSON.parse(p.secondaryRoles);
-      if (Array.isArray(parsed)) secondaryRoles = parsed;
-    } catch {}
     return {
       id: p.id,
       n: p.name,
       pos: p.position,
       role: p.role,
-      secondaryRoles,
+      secondaryRoles: secondaryRolesOf(p),
       num: p.jerseyNumber ?? undefined,
       age: p.age,
       ovr: p.overall,

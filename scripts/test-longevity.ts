@@ -4,13 +4,8 @@ import "./load-env";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../lib/db";
 import { assertLocalDatabase } from "./guard-remote-db";
-import { runMatchDay } from "../lib/jobs/match-day";
-import { runAiManagers } from "../lib/ai/manager";
-import { runWeeklyNewspaper } from "../lib/jobs/newspaper";
-import { runPriceDecay } from "../lib/jobs/price-decay";
-import { resolveTransferBids } from "../lib/jobs/bids";
+import { playNextWeek } from "../lib/jobs/game-loop";
 import { closeMarketForSeasonRoll } from "../lib/jobs/market-reset";
-import { runDailyTraining, runWeeklyEconomy } from "../lib/jobs/training";
 import {
   clubs,
   fixtures,
@@ -58,62 +53,14 @@ const ok = (cond: boolean, msg: string) => {
  * Stops as soon as the season counter rolls.
  */
 async function playSeason(leagueId: string): Promise<void> {
-  const [before] = await db
-    .select()
-    .from(leagues)
-    .where(eq(leagues.id, leagueId));
-  const season = before.seasonNumber;
-
+  // Canlıdaki yolun kendisi: her hafta tam bir oyun günü (maç, bot menajerler,
+  // antrenman, maaş, pazar, gazete, sezon geçişi).
   for (let guard = 0; guard < 80; guard++) {
-    const next = await db
-      .select({ week: fixtures.weekNumber })
-      .from(fixtures)
-      .where(
-        and(
-          eq(fixtures.leagueId, leagueId),
-          eq(fixtures.seasonNumber, season),
-          eq(fixtures.status, "scheduled"),
-        ),
-      )
-      .orderBy(fixtures.weekNumber)
-      .limit(1);
-    if (next.length === 0) return;
-
-    // Bring only this round forward, leaving later rounds in the future.
-    await db
-      .update(fixtures)
-      .set({ scheduledAt: new Date(Date.now() - 60_000) })
-      .where(
-        and(
-          eq(fixtures.leagueId, leagueId),
-          eq(fixtures.seasonNumber, season),
-          eq(fixtures.weekNumber, next[0].week),
-          eq(fixtures.status, "scheduled"),
-        ),
-      );
-    await runMatchDay({ leagueId });
-    await runAiManagers({ leagueId, force: true });
-    await runWeeklyNewspaper({ leagueId });
-    await runPriceDecay({ leagueId });
-    await resolveTransferBids({ leagueId });
-    // Training was called by NO script in the test:all chain, so anything
-    // asserted about player development passed vacuously. It belongs in the
-    // loop for the same reason match-day does: it runs every day in
-    // production and its effects compound over four seasons.
-    await runDailyTraining({ leagueId });
-
-    // The economy job runs once per MATCH DAY in production, because a match
-    // day is this game's football week — see the note on runWeeklyEconomy.
-    // Income and the wage bill therefore share one clock, and this loop must
-    // model that or it measures an economy that does not exist.
-    await runWeeklyEconomy({ leagueId, force: true });
-
-    const [now] = await db
-      .select()
-      .from(leagues)
-      .where(eq(leagues.id, leagueId));
-    if (now.seasonNumber !== season) return; // rolled
+    const played = await playNextWeek(leagueId);
+    if (!played.ok) throw new Error(played.error);
+    if (played.rolled) return;
   }
+  throw new Error("season never rolled");
 }
 
 async function main() {
@@ -408,7 +355,7 @@ async function main() {
     growth, where season four looks like season one times four.
   */
   const richest = Math.max(...allClubs.map((c) => Number(c.balanceCents)));
-  const ceiling = seasonBudgetCents(100) * 4;
+  const ceiling = seasonBudgetCents(100, 1) * 4;
   ok(
     richest <= ceiling,
     `no club has hoarded across seasons ` +

@@ -8,6 +8,7 @@ import s from "../transfer/transfer.module.css";
 import { FreeAgentsList } from "./free-agents-list";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Serbest Oyuncular" };
 
 export default async function FreeAgentsPage() {
   const ctx = await requireLeagueContext();

@@ -15,6 +15,7 @@
  */
 import { and, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { execRows, recordset, type Exec } from "@/lib/db-batch";
 import { clubLedger, clubs, type LedgerKind } from "@/lib/schema";
 
 /**
@@ -223,8 +224,141 @@ export async function adjustClubBalance(
   await writeLedger(exec, rows[0], delta, reason);
 }
 
+/** One signed line of a batch: negative is money out, positive is money in. */
+export type MoneyEntry = {
+  clubId: string;
+  kind: LedgerKind;
+  amountCents: number;
+  note?: string;
+};
+
+/** The entries as rows of `e`, numbered so a club's lines keep their order. */
+function entrySet(entries: MoneyEntry[]) {
+  return recordset(
+    entries.map((e, seq) => ({
+      club_id: e.clubId,
+      kind: e.kind,
+      amount: Math.round(e.amountCents),
+      note: e.note ?? null,
+      seq,
+    })),
+    { club_id: "uuid", kind: "ledger_kind", amount: "bigint", note: "text", seq: "int" },
+    "e",
+  );
+}
+
+/*
+  Every line of a batch shows the balance as it stood after THAT line, so a
+  club's page reads as a running account even when three of its lines were
+  written by one statement. `moved` holds the balance after all of them.
+*/
+const RUNNING_BALANCE = sql`moved.balance_cents - COALESCE(SUM(entry.amount) OVER (
+  PARTITION BY entry.club_id ORDER BY entry.seq
+  ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING), 0)::bigint`;
+
+function checkEntries(entries: MoneyEntry[]): MoneyEntry[] {
+  for (const e of entries) {
+    if (!Number.isFinite(e.amountCents)) throw new Error("Geçersiz tutar.");
+  }
+  return entries.filter((e) => Math.round(e.amountCents) !== 0);
+}
+
 /**
- * Close the books and reopen them at `balanceCents`.
+ * Post many entries for one league in a single statement: every balance and
+ * every ledger row together.
+ *
+ * Match day pays 36 clubs, up to three lines each. One statement per line was
+ * a hundred round trips; this is one. Like `adjustClubBalance` it may push a
+ * club into the red, so it is for money the game moves (gate receipts,
+ * sponsors, prizes), never for something a manager chose to buy.
+ */
+export async function postEntries(
+  exec: Exec,
+  leagueId: string,
+  entries: MoneyEntry[],
+): Promise<void> {
+  const rows = checkEntries(entries);
+  if (rows.length === 0) return;
+  await execRows(
+    exec,
+    sql`WITH entry AS MATERIALIZED (SELECT * FROM ${entrySet(rows)}),
+      moved AS (
+        UPDATE clubs SET balance_cents = clubs.balance_cents + s.total
+        FROM (SELECT club_id, SUM(amount)::bigint AS total FROM entry GROUP BY club_id) s
+        WHERE clubs.id = s.club_id AND clubs.league_id = ${leagueId}::uuid
+        RETURNING clubs.id, clubs.balance_cents
+      )
+      INSERT INTO club_ledger (league_id, club_id, kind, amount_cents, balance_after_cents, note, created_at)
+      SELECT ${leagueId}::uuid, entry.club_id, entry.kind, entry.amount, ${RUNNING_BALANCE},
+        entry.note, now() + entry.seq * interval '1 microsecond'
+      FROM entry JOIN moved ON moved.id = entry.club_id`,
+  );
+}
+
+/** What one club buys in a batch of investments. */
+export type Investment = {
+  clubId: string;
+  staffJson: string | null;
+  trainingLevel: number;
+  stadiumLevel: number;
+  lines: Array<{ kind: LedgerKind; costCents: number; note?: string }>;
+};
+
+/**
+ * Staff and facilities for many clubs in one statement. Each club is charged
+ * the sum of its lines, and only if it can cover all of them: the guard sits
+ * in the same UPDATE as the money, as everywhere else in this file.
+ *
+ * Returns the ids of the clubs that paid.
+ */
+export async function investForClubs(
+  exec: Exec,
+  leagueId: string,
+  buys: Investment[],
+): Promise<string[]> {
+  const wanted = buys.filter((b) => b.lines.length > 0);
+  if (wanted.length === 0) return [];
+  const entries = wanted.flatMap((b) =>
+    b.lines.map((l) => ({
+      clubId: b.clubId,
+      kind: l.kind,
+      amountCents: -normalizeAmount(l.costCents),
+      note: l.note,
+    })),
+  );
+  const paid = await execRows<{ id: string }>(
+    exec,
+    sql`WITH entry AS MATERIALIZED (SELECT * FROM ${entrySet(checkEntries(entries))}),
+      moved AS (
+        UPDATE clubs SET balance_cents = clubs.balance_cents + s.total,
+          staff_json = v.staff_json, training_level = v.training_level, stadium_level = v.stadium_level
+        FROM ${recordset(
+          wanted.map((b) => ({
+            club_id: b.clubId,
+            staff_json: b.staffJson,
+            training_level: b.trainingLevel,
+            stadium_level: b.stadiumLevel,
+          })),
+          { club_id: "uuid", staff_json: "text", training_level: "int", stadium_level: "int" },
+        )}
+        JOIN (SELECT club_id, SUM(amount)::bigint AS total FROM entry GROUP BY club_id) s ON s.club_id = v.club_id
+        WHERE clubs.id = v.club_id AND clubs.league_id = ${leagueId}::uuid
+          AND clubs.balance_cents + s.total >= 0
+        RETURNING clubs.id, clubs.balance_cents
+      ),
+      written AS (
+        INSERT INTO club_ledger (league_id, club_id, kind, amount_cents, balance_after_cents, note, created_at)
+        SELECT ${leagueId}::uuid, entry.club_id, entry.kind, entry.amount, ${RUNNING_BALANCE},
+          entry.note, now() + entry.seq * interval '1 microsecond'
+        FROM entry JOIN moved ON moved.id = entry.club_id
+      )
+      SELECT id FROM moved`,
+  );
+  return paid.map((r) => r.id);
+}
+
+/**
+ * Close the books and reopen them at a new balance, for every club at once.
  *
  * The one money write that is not a transaction. Every other path here moves
  * an amount between a club and the world and cares deeply about what the
@@ -244,29 +378,34 @@ export async function adjustClubBalance(
  * The ledger entry is the DELTA, not the new balance, so the sum-of-entries
  * invariant survives the reset.
  */
-export async function resetClubBalance(
-  clubId: string,
-  balanceCents: number,
-  exec: Executor = db,
+export async function resetClubBalances(
+  exec: Exec,
+  leagueId: string,
+  budgets: Array<{ clubId: string; opensAtCents: number }>,
 ): Promise<void> {
-  const target = normalizeAmount(balanceCents);
-  const [before] = await db
-    .select({ balanceCents: clubs.balanceCents, leagueId: clubs.leagueId })
-    .from(clubs)
-    .where(eq(clubs.id, clubId));
-  if (!before) return;
-
-  await exec
-    .update(clubs)
-    .set({ balanceCents: target })
-    .where(eq(clubs.id, clubId));
-
-  const delta = target - Number(before.balanceCents);
-  if (delta === 0) return;
-  await writeLedger(
+  if (budgets.length === 0) return;
+  await execRows(
     exec,
-    { id: clubId, leagueId: before.leagueId, balanceCents: target },
-    delta,
-    { kind: "other", note: "Sezon açılış bütçesi" },
+    sql`WITH book AS MATERIALIZED (
+        SELECT clubs.id, clubs.balance_cents AS was, v.balance AS opens
+        FROM clubs JOIN ${recordset(
+          budgets.map((b) => ({
+            club_id: b.clubId,
+            balance: normalizeAmount(b.opensAtCents),
+          })),
+          { club_id: "uuid", balance: "bigint" },
+        )} ON v.club_id = clubs.id
+        WHERE clubs.league_id = ${leagueId}::uuid
+        FOR UPDATE OF clubs
+      ),
+      opened AS (
+        UPDATE clubs SET balance_cents = book.opens FROM book WHERE clubs.id = book.id
+      )
+      INSERT INTO club_ledger (league_id, club_id, kind, amount_cents, balance_after_cents, note)
+      SELECT ${leagueId}::uuid, id, 'other', opens - was, opens, ${SEASON_BUDGET_NOTE}
+      FROM book WHERE opens <> was`,
   );
 }
+
+/** The ledger line that marks a season's opening budget. */
+export const SEASON_BUDGET_NOTE = "Sezon açılış bütçesi";

@@ -3,6 +3,7 @@ import { loadLatestNewspaper } from "@/lib/queries/newspaper";
 import NewspaperUi from "./newspaper-ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Gazete" };
 
 export default async function NewspaperPage() {
   const ctx = await requireLeagueContext();

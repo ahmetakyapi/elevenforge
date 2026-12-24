@@ -1,61 +1,55 @@
-import { desc, eq } from "drizzle-orm";
+import { and, count, desc, eq } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { clubs, leagues } from "@/lib/schema";
 import { getSessionUserId } from "@/lib/session";
 import { USER_PACK } from "@/lib/squad-packs";
+import { inviteCodeSchema } from "@/lib/validation";
+import { previewInvite } from "./actions";
 import { LobbyClient, type LobbyLeagueRow } from "./lobby-client";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Liglerin" };
 
-export default async function LobbyPage() {
+async function loadLeagues(userId: string): Promise<LobbyLeagueRow[]> {
+  const manager = alias(clubs, "manager");
+  return db
+    .select({
+      clubName: clubs.name,
+      clubShort: clubs.shortName,
+      clubColor: clubs.color,
+      clubColor2: clubs.color2,
+      leagueId: leagues.id,
+      leagueName: leagues.name,
+      weekNumber: leagues.weekNumber,
+      humanCount: count(manager.id),
+    })
+    .from(clubs)
+    .innerJoin(leagues, eq(leagues.id, clubs.leagueId))
+    .leftJoin(manager, and(eq(manager.leagueId, leagues.id), eq(manager.isBot, false)))
+    .where(eq(clubs.ownerUserId, userId))
+    .groupBy(clubs.id, leagues.id)
+    .orderBy(desc(clubs.createdAt));
+}
+
+export default async function LobbyPage({ searchParams }: { searchParams: Promise<{ kod?: string }> }) {
+  const code = inviteCodeSchema.safeParse((await searchParams).kod).data;
   const userId = await getSessionUserId();
-  let rows: LobbyLeagueRow[] = [];
-  if (userId) {
-    const owned = await db
-      .select({
-        clubId: clubs.id,
-        clubName: clubs.name,
-        clubShort: clubs.shortName,
-        clubColor: clubs.color,
-        clubColor2: clubs.color2,
-        leagueId: leagues.id,
-        leagueName: leagues.name,
-        seasonNumber: leagues.seasonNumber,
-        weekNumber: leagues.weekNumber,
-        seasonLength: leagues.seasonLength,
-        matchTime: leagues.matchTime,
-        inviteCode: leagues.inviteCode,
-      })
-      .from(clubs)
-      .innerJoin(leagues, eq(leagues.id, clubs.leagueId))
-      .where(eq(clubs.ownerUserId, userId))
-      .orderBy(desc(clubs.createdAt));
-
-    rows = await Promise.all(
-      owned.map(async (o) => {
-        const members = await db
-          .select({ id: clubs.id, isBot: clubs.isBot })
-          .from(clubs)
-          .where(eq(clubs.leagueId, o.leagueId));
-        return {
-          clubId: o.clubId,
-          clubName: o.clubName,
-          clubShort: o.clubShort,
-          clubColor: o.clubColor,
-          clubColor2: o.clubColor2,
-          leagueId: o.leagueId,
-          leagueName: o.leagueName,
-          seasonNumber: o.seasonNumber,
-          weekNumber: o.weekNumber,
-          seasonLength: o.seasonLength,
-          matchTime: o.matchTime,
-          inviteCode: o.inviteCode,
-          humanCount: members.filter((m) => !m.isBot).length,
-          botCount: members.filter((m) => m.isBot).length,
-        };
-      }),
-    );
-  }
+  const [rows, found, session] = await Promise.all([
+    userId ? loadLeagues(userId) : [],
+    // Davet bağlantısıyla gelen kodu yeniden yazmaz, doğrudan kulübünü seçer.
+    code ? previewInvite({ inviteCode: code }) : null,
+    auth(),
+  ]);
   const { color, color2 } = USER_PACK.club;
-  return <LobbyClient leagues={rows} creatorKit={{ color, color2 }} />;
+  return (
+    <LobbyClient
+      leagues={rows}
+      creatorKit={{ color, color2 }}
+      invite={code && found ? { code, found } : undefined}
+      // Kodla kaydolan takım adını az önce yazdı; kulübüne o adı önerelim.
+      teamName={rows.length === 0 ? (session?.user?.name ?? "") : ""}
+    />
+  );
 }

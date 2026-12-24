@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import { recentSince } from "@/lib/ai/valuation";
 import { db } from "@/lib/db";
 import { parseStaffJson } from "@/lib/staff";
@@ -121,13 +121,6 @@ export type ReturnedScoutView = {
   candidates: ReturnedScoutCandidate[];
 };
 
-export type MarketStatsView = {
-  avgPrice: number;
-  topPrice: number;
-  /** Transfers completed in the last 24 hours. */
-  soldToday: number;
-};
-
 export type CrestInfo = { color: string; color2: string; short: string };
 export type CrestLookup = Record<string, CrestInfo>;
 
@@ -154,8 +147,6 @@ export type TransferPageData = {
   listings: TransferListingView[];
   globalTicker: GlobalTransferView[];
   myListings: MyListingView[];
-  /** The most recent scout in the field — kept for the compact sidebar card. */
-  activeScout: ActiveScoutView | null;
   /**
    * Every scout in the field. Three may be out at once and the sidebar showed
    * only the newest, so the other two were invisible until they returned —
@@ -171,7 +162,7 @@ export type TransferPageData = {
    */
   scoutTier: number;
   returnedScouts: ReturnedScoutView[];
-  marketStats: MarketStatsView;
+  marketStats: { topPrice: number };
   userSquad: SellRowView[];
   crestLookup: CrestLookup;
   userClub: { id: string; name: string } & CrestInfo;
@@ -195,52 +186,89 @@ export async function loadTransferData(
 ): Promise<TransferPageData> {
   const { league, club } = ctx;
 
-  // 1. Active listings
-  const listingRows = await db
-    .select({
-      listing: transferListings,
-      player: players,
-    })
-    .from(transferListings)
-    .innerJoin(players, eq(players.id, transferListings.playerId))
-    .where(
-      and(
-        eq(transferListings.leagueId, league.id),
-        eq(transferListings.status, "active"),
-      ),
-    );
-
-  // Every club in the league in one read: seller names, the ticker and the
-  // crests all come from it. This page used to ask for them one club at a time.
-  const allClubs = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, league.id));
+  // Birbirini beklemeyen bütün okumalar tek turda: canlı veritabanına her
+  // gidiş dönüş ayrı bir bekleme, bu sayfa on beş tanesini art arda yapıyordu.
+  const [listingRows, allClubs, bidRows, history, scoutRows, userSquadRows, recentRows] =
+    await Promise.all([
+      // Açık ilanlar ve bu kulübün oyuncuyu izleyip izlemediği.
+      db
+        .select({
+          listing: transferListings,
+          player: players,
+          watchedId: transferWishlist.playerId,
+        })
+        .from(transferListings)
+        .innerJoin(players, eq(players.id, transferListings.playerId))
+        .leftJoin(
+          transferWishlist,
+          and(eq(transferWishlist.playerId, players.id), eq(transferWishlist.clubId, club.id)),
+        )
+        .where(
+          and(
+            eq(transferListings.leagueId, league.id),
+            eq(transferListings.status, "active"),
+          ),
+        ),
+      // Satıcı adları, son transferler ve armalar hepsi buradan.
+      db
+        .select({
+          id: clubs.id,
+          name: clubs.name,
+          shortName: clubs.shortName,
+          color: clubs.color,
+          color2: clubs.color2,
+        })
+        .from(clubs)
+        .where(eq(clubs.leagueId, league.id)),
+      // Bütün ilanların açık teklifleri.
+      db
+        .select({
+          listingId: transferBids.listingId,
+          amount: transferBids.amountCents,
+          bidder: transferBids.bidderClubId,
+        })
+        .from(transferBids)
+        .where(
+          and(
+            eq(transferBids.leagueId, league.id),
+            eq(transferBids.status, "active"),
+          ),
+        ),
+      // Ligin son transferleri, en yenisi önde.
+      db
+        .select({
+          toClubId: transferHistory.toClubId,
+          priceCents: transferHistory.priceCents,
+          player: players.name,
+        })
+        .from(transferHistory)
+        .innerJoin(players, eq(players.id, transferHistory.playerId))
+        .where(eq(transferHistory.leagueId, league.id))
+        .orderBy(desc(transferHistory.completedAt))
+        .limit(12),
+      // Yoldaki ve raporu bekleyen kaşifler.
+      db
+        .select()
+        .from(scouts)
+        .where(and(eq(scouts.clubId, club.id), inArray(scouts.status, ["active", "returned"])))
+        .orderBy(desc(scouts.sentAt)),
+      // Kendi kadrosu, satış sekmesi için.
+      db.select().from(players).where(eq(players.clubId, club.id)),
+      db
+        .select({
+          playerId: transferHistory.playerId,
+          price: transferHistory.priceCents,
+        })
+        .from(transferHistory)
+        .where(
+          and(
+            eq(transferHistory.toClubId, club.id),
+            gt(transferHistory.completedAt, recentSince(new Date())),
+          ),
+        ),
+    ]);
   const clubById = new Map(allClubs.map((c) => [c.id, c]));
 
-  // Pull this club's wishlist set so listings render with watching state.
-  const wishlistRows = await db
-    .select({ playerId: transferWishlist.playerId })
-    .from(transferWishlist)
-    .where(eq(transferWishlist.clubId, club.id));
-  const watchingSet = new Set(wishlistRows.map((w) => w.playerId));
-
-  // Live bids per listing, in one query rather than per row. `top` drives the
-  // "current leader" figure and `mine` lets a row tell the manager whether the
-  // bid he is looking at is his own.
-  const bidRows = await db
-    .select({
-      listingId: transferBids.listingId,
-      amount: transferBids.amountCents,
-      bidder: transferBids.bidderClubId,
-    })
-    .from(transferBids)
-    .where(
-      and(
-        eq(transferBids.leagueId, league.id),
-        eq(transferBids.status, "active"),
-      ),
-    );
   const bidStats = new Map<
     string,
     { count: number; top: number; mine: number | null }
@@ -288,7 +316,7 @@ export async function loadTransferData(
         sellerClubId: r.listing.sellerClubId,
         sellerClubName: sellerClub?.name ?? null,
         trending,
-        watching: watchingSet.has(r.player.id),
+        watching: r.watchedId !== null,
         bidsCloseAtMs: r.listing.bidsCloseAt
           ? new Date(r.listing.bidsCloseAt).getTime()
           : null,
@@ -306,65 +334,28 @@ export async function loadTransferData(
       };
     });
 
-  // 2. The league's most recent transfers, newest first
-  const history = await db
-    .select()
-    .from(transferHistory)
-    .where(eq(transferHistory.leagueId, league.id))
-    .orderBy(desc(transferHistory.completedAt))
-    .limit(12);
-  const histPlayers = new Map(
-    history.length === 0
-      ? []
-      : (
-          await db
-            .select({ id: players.id, name: players.name })
-            .from(players)
-            .where(inArray(players.id, history.map((h) => h.playerId)))
-        ).map((p) => [p.id, p.name]),
-  );
   const globalTicker: GlobalTransferView[] = history.map((h) => ({
     buyer: clubById.get(h.toClubId)?.name ?? "Bilinmeyen kulüp",
     buyerClubId: h.toClubId,
-    player: histPlayers.get(h.playerId) ?? "Bilinmeyen oyuncu",
+    player: h.player,
     priceEur: Math.round(Number(h.priceCents) / 100),
   }));
 
-  // 3. My listings (club's listed players)
-  const myListingRows = await db
-    .select({ listing: transferListings, player: players })
-    .from(transferListings)
-    .innerJoin(players, eq(players.id, transferListings.playerId))
-    .where(
-      and(
-        eq(transferListings.leagueId, league.id),
-        eq(transferListings.sellerClubId, club.id),
-        eq(transferListings.status, "active"),
-      ),
-    );
-  const myListings: MyListingView[] = myListingRows.map((r) => ({
-    id: r.listing.id,
-    playerId: r.player.id,
-    name: r.player.name,
-    position: r.player.position,
-    age: r.player.age,
-    overall: r.player.overall,
-    priceEur: Math.round(Number(r.listing.priceCents) / 100),
-  }));
+  const myListings: MyListingView[] = listingRows
+    .filter((r) => r.listing.sellerClubId === club.id)
+    .map((r) => ({
+      id: r.listing.id,
+      playerId: r.player.id,
+      name: r.player.name,
+      position: r.player.position,
+      age: r.player.age,
+      overall: r.player.overall,
+      priceEur: Math.round(Number(r.listing.priceCents) / 100),
+    }));
 
-  // 4. Active scout (most recent) + any returned scouts waiting for claim
-  const activeScoutRows = await db
-    .select()
-    .from(scouts)
-    .where(and(eq(scouts.clubId, club.id), eq(scouts.status, "active")))
-    .orderBy(desc(scouts.sentAt));
-  const activeScoutRow = activeScoutRows[0];
-  const returnedScoutRows = await db
-    .select()
-    .from(scouts)
-    .where(and(eq(scouts.clubId, club.id), eq(scouts.status, "returned")))
-    .orderBy(desc(scouts.returnsAt));
-  const returnedScouts: ReturnedScoutView[] = returnedScoutRows
+  const returnedScouts: ReturnedScoutView[] = scoutRows
+    .filter((s) => s.status === "returned")
+    .sort((a, b) => b.returnsAt.getTime() - a.returnsAt.getTime())
     .map((s) => {
       let candidates: ReturnedScoutCandidate[] = [];
       try {
@@ -413,77 +404,31 @@ export async function loadTransferData(
       };
     })
     .filter((s) => s.candidates.length > 0);
-  const toActiveView = (row: typeof activeScoutRows[number]): ActiveScoutView => ({
-    id: row.id,
-    country: row.targetNationality,
-    position: row.targetPosition,
-    ageRange: `${row.ageMin}-${row.ageMax}y`,
-    returnsInSec: Math.max(
-      0,
-      Math.floor((new Date(row.returnsAt).getTime() - now) / 1000),
-    ),
-    // Measured from the row rather than assumed: the trip is 3h at base and
-    // shorter with a chief scout on the payroll, so a hard-coded 8h made the
-    // progress ring lie about how far along every scout was.
-    totalDurationSec: Math.max(
-      60,
-      Math.round(
-        (new Date(row.returnsAt).getTime() - new Date(row.sentAt).getTime()) /
-          1000,
+  const activeScouts: ActiveScoutView[] = scoutRows
+    .filter((s) => s.status === "active")
+    .map((row) => ({
+      id: row.id,
+      country: row.targetNationality,
+      position: row.targetPosition,
+      ageRange: `${row.ageMin}-${row.ageMax}y`,
+      returnsInSec: Math.max(
+        0,
+        Math.floor((new Date(row.returnsAt).getTime() - now) / 1000),
       ),
-    ),
-  });
-  const activeScouts = activeScoutRows.map(toActiveView);
-  const activeScout: ActiveScoutView | null = activeScoutRow
-    ? toActiveView(activeScoutRow)
-    : null;
-
-  // 5. Market stats
-  const allListings = listings;
-  const avgPrice = allListings.length
-    ? Math.round(
-        allListings.reduce((s, l) => s + l.priceEur, 0) / allListings.length,
-      )
-    : 0;
-  const topPrice = allListings.reduce((m, l) => Math.max(m, l.priceEur), 0);
-  // "Sold today" means today — this used to count every transfer in the
-  // league's entire history and load the whole table to do it.
-  const dayAgo = new Date(Date.now() - 24 * 3600 * 1000);
-  const soldTodayRows = await db
-    .select({ id: transferHistory.id })
-    .from(transferHistory)
-    .where(
-      and(
-        eq(transferHistory.leagueId, league.id),
-        gte(transferHistory.completedAt, dayAgo),
+      // Measured from the row rather than assumed: the trip is 3h at base and
+      // shorter with a chief scout on the payroll, so a hard-coded 8h made the
+      // progress ring lie about how far along every scout was.
+      totalDurationSec: Math.max(
+        60,
+        Math.round(
+          (new Date(row.returnsAt).getTime() - new Date(row.sentAt).getTime()) /
+            1000,
+        ),
       ),
-    );
-  const marketStats: MarketStatsView = {
-    avgPrice,
-    topPrice,
-    soldToday: soldTodayRows.length,
-  };
+    }));
 
-  // 6. User squad for Sell tab
-  const userSquadRows = await db
-    .select()
-    .from(players)
-    .where(eq(players.clubId, club.id));
   const recentCost = new Map(
-    (
-      await db
-        .select({
-          playerId: transferHistory.playerId,
-          price: transferHistory.priceCents,
-        })
-        .from(transferHistory)
-        .where(
-          and(
-            eq(transferHistory.toClubId, club.id),
-            gt(transferHistory.completedAt, recentSince(new Date())),
-          ),
-        )
-    ).map((h) => [h.playerId, Math.round(Number(h.price) / 100)]),
+    recentRows.map((h) => [h.playerId, Math.round(Number(h.price) / 100)]),
   );
   const userSquad: SellRowView[] = userSquadRows.map((p) => {
     let ratings: number[] = [];
@@ -507,7 +452,7 @@ export async function loadTransferData(
     };
   });
 
-  // 7. Crest lookup for all league clubs
+  // Crest lookup for all league clubs
   const crestLookup: CrestLookup = {};
   for (const c of allClubs) {
     crestLookup[c.id] = {
@@ -522,11 +467,10 @@ export async function loadTransferData(
     listings,
     globalTicker,
     myListings,
-    activeScout,
     activeScouts,
     scoutTier: parseStaffJson(club.staffJson).scout?.tier ?? 0,
     returnedScouts,
-    marketStats,
+    marketStats: { topPrice: listings.reduce((m, l) => Math.max(m, l.priceEur), 0) },
     userSquad,
     crestLookup,
     userClub: {

@@ -105,7 +105,11 @@ async function main() {
       const at = shape[i].r;
       if (!p) return [`${at} empty`];
       if (slotFit(p, at) === 0) return [`${p.role} at ${at}`];
-      const better = spare.find((q) => slotRating(q, at) > slotRating(p, at) + 0.01);
+      // Rotasyon: yetenekli genç en çok 4, yorgun as en çok 3 puan farkla yer değiştirir.
+      const youngster = p.age <= 21 && p.potential >= 80;
+      const better = spare.find(
+        (q) => slotRating(q, at) > slotRating(p, at) + (youngster ? 4 : 0) + (q.fitness < 78 ? 3 : 0) + 0.01,
+      );
       return better ? [`${better.role} on the bench beats the ${at}`] : [];
     });
     if (problems.length === 0) shapeOk++;

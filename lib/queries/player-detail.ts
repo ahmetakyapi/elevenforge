@@ -1,5 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { secondaryRolesOf } from "@/lib/formations";
 import {
   clubs,
   players,
@@ -50,47 +51,37 @@ export async function loadPlayerDetail(
   ctx: LeagueContext,
   playerId: string,
 ): Promise<PlayerDetail | null> {
-  const [p] = await db
-    .select()
-    .from(players)
-    .where(and(eq(players.id, playerId), eq(players.leagueId, ctx.league.id)))
-    .limit(1);
+  const [[p], transferRows, clubRows] = await Promise.all([
+    db
+      .select()
+      .from(players)
+      .where(and(eq(players.id, playerId), eq(players.leagueId, ctx.league.id)))
+      .limit(1),
+    db
+      .select()
+      .from(transferHistory)
+      .where(eq(transferHistory.playerId, playerId))
+      .orderBy(desc(transferHistory.completedAt))
+      .limit(10),
+    db
+      .select({
+        id: clubs.id,
+        name: clubs.name,
+        shortName: clubs.shortName,
+        color: clubs.color,
+        color2: clubs.color2,
+      })
+      .from(clubs)
+      .where(eq(clubs.leagueId, ctx.league.id)),
+  ]);
   if (!p) return null;
-
-  const [club] = p.clubId
-    ? await db.select().from(clubs).where(eq(clubs.id, p.clubId)).limit(1)
-    : [null as null];
-
-  const transferRows = await db
-    .select()
-    .from(transferHistory)
-    .where(eq(transferHistory.playerId, playerId))
-    .orderBy(desc(transferHistory.completedAt))
-    .limit(10);
-  const fromIds = Array.from(
-    new Set(transferRows.map((t) => t.fromClubId).filter((x): x is string => !!x)),
-  );
-  const toIds = transferRows.map((t) => t.toClubId);
-  const allClubIds = Array.from(new Set([...fromIds, ...toIds]));
-  const clubRows = allClubIds.length
-    ? await Promise.all(
-        allClubIds.map((id) =>
-          db.select({ id: clubs.id, name: clubs.name }).from(clubs).where(eq(clubs.id, id)).limit(1),
-        ),
-      )
-    : [];
-  const clubNameMap = new Map<string, string>();
-  for (const r of clubRows.flat()) clubNameMap.set(r.id, r.name);
+  const club = clubRows.find((c) => c.id === p.clubId);
+  const clubNameMap = new Map(clubRows.map((c) => [c.id, c.name]));
 
   let recentForm: number[] = [];
   try {
     const parsed = JSON.parse(p.lastRatings);
     if (Array.isArray(parsed)) recentForm = parsed.slice(-5);
-  } catch {}
-  let secondaryRoles: string[] = [];
-  try {
-    const parsed = JSON.parse(p.secondaryRoles);
-    if (Array.isArray(parsed)) secondaryRoles = parsed;
   } catch {}
 
   return {
@@ -98,7 +89,7 @@ export async function loadPlayerDetail(
     name: p.name,
     position: p.position,
     role: p.role,
-    secondaryRoles,
+    secondaryRoles: secondaryRolesOf(p),
     jerseyNumber: p.jerseyNumber,
     age: p.age,
     nationality: p.nationality,

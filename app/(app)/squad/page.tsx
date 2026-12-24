@@ -9,6 +9,7 @@ import SquadUi from "./squad-ui";
 import { TrainingRows } from "./training-panel";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Kadro" };
 
 export default async function SquadPage() {
   const ctx = await requireLeagueContext();
@@ -27,6 +28,7 @@ export default async function SquadPage() {
         squad={squad}
         trainingLevel={ctx.club.trainingLevel}
         coachTier={parseStaffJson(ctx.club.staffJson).headCoach?.tier ?? 0}
+        weeksLeft={Math.max(0, ctx.league.seasonLength - ctx.league.weekNumber)}
         friendly={friendly}
       />
       <SquadUi

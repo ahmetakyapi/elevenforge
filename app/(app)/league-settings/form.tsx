@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { Check, TriangleAlert } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
+import { UNREACHABLE } from "@/lib/online";
 import { updateLeagueSettings } from "./actions";
 import { TimeSelect } from "./time-select";
 import s from "./settings.module.css";
@@ -21,7 +21,6 @@ export function LeagueSettingsForm({
   const [commOnly, setCommOnly] = useState(initial.commissionerOnlyAdvance);
   const [manualAdvance, setManualAdvance] = useState(initial.manualAdvanceEnabled);
   const [pending, startTransition] = useTransition();
-  const router = useRouter();
   const toast = useToast();
 
   const dirty =
@@ -31,11 +30,13 @@ export function LeagueSettingsForm({
 
   const save = () => {
     startTransition(async () => {
+      // Dokunulmayan ayar gönderilmez: eski liglerin "9:00" biçimindeki
+      // saati, başka bir ayarın kaydını engellemesin.
       const res = await updateLeagueSettings({
-        matchTime,
-        commissionerOnlyAdvance: commOnly,
-        manualAdvanceEnabled: manualAdvance,
-      });
+        matchTime: matchTime === initial.matchTime ? undefined : matchTime,
+        commissionerOnlyAdvance: commOnly === initial.commissionerOnlyAdvance ? undefined : commOnly,
+        manualAdvanceEnabled: manualAdvance === initial.manualAdvanceEnabled ? undefined : manualAdvance,
+      }).catch(() => UNREACHABLE);
       if (!res.ok) {
         toast({ icon: <TriangleAlert size={18} />, title: "Kaydedilemedi", body: res.error, accent: "var(--danger)" });
         return;
@@ -46,7 +47,6 @@ export function LeagueSettingsForm({
         body: matchTime !== initial.matchTime ? `Maçlar artık saat ${matchTime}.` : undefined,
         accent: "var(--emerald)",
       });
-      router.refresh();
     });
   };
 

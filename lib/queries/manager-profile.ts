@@ -1,13 +1,6 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/lib/db";
-import {
-  achievements,
-  clubs,
-  fixtures,
-  leagues,
-  players,
-  transferHistory,
-} from "@/lib/schema";
+import { achievements, clubs, fixtures, leagues } from "@/lib/schema";
 import {
   ACHIEVEMENT_META,
   type AchievementCode,
@@ -36,161 +29,125 @@ export type ManagerProfile = {
   }>;
   trophies: Array<{
     code: AchievementCode;
-    label: string;
-    emoji: string;
-    tint: string;
     season: number | null;
     leagueName: string;
-    awardedAtMs: number;
   }>;
-  totals: {
-    leaguesPlayed: number;
-    championships: number;
-    cupsWon: number;
-    perfectSeasons: number;
-    totalSquadValueEur: number;
-    totalBalanceEur: number;
-    transfersMade: number;
-  };
 };
+
+function seasonOf(payloadJson: string): number | null {
+  try {
+    const { season } = JSON.parse(payloadJson) as { season?: number };
+    return typeof season === "number" ? season : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function loadManagerProfile(
   ctx: LeagueContext,
 ): Promise<ManagerProfile> {
-  // 1. Owned clubs across all leagues
-  const ownedRows = await db
-    .select({
-      clubId: clubs.id,
-      clubName: clubs.name,
-      clubColor: clubs.color,
-      clubColor2: clubs.color2,
-      clubShort: clubs.shortName,
-      division: clubs.division,
-      leagueId: leagues.id,
-      leagueName: leagues.name,
-      leagueSeason: leagues.seasonNumber,
-      leagueWeek: leagues.weekNumber,
-      leagueCommissioner: leagues.createdByUserId,
-      seasonPoints: clubs.seasonPoints,
-      balanceCents: clubs.balanceCents,
-    })
-    .from(clubs)
-    .innerJoin(leagues, eq(leagues.id, clubs.leagueId))
-    .where(eq(clubs.ownerUserId, ctx.user.id));
-
-  // 2. For each league, compute the user's rank
-  const ownedLeagues: ManagerProfile["ownedLeagues"] = [];
-  let totalBalance = 0;
-  let totalSquadValue = 0;
-  for (const o of ownedRows) {
-    // Puan tablosuyla aynı sıralama, aynı kümede. Eskiden iki küme tek
-    // listede ve averajdan sonra eşitlik bozulmadan sıralanıyordu: tabloda
-    // 4. olan kulüp burada 5. görünüyordu.
-    const [leagueClubs, played] = await Promise.all([
-      db
-        .select()
-        .from(clubs)
-        .where(and(eq(clubs.leagueId, o.leagueId), eq(clubs.division, o.division))),
-      db
-        .select({
-          homeClubId: fixtures.homeClubId,
-          awayClubId: fixtures.awayClubId,
-          homeScore: fixtures.homeScore,
-          awayScore: fixtures.awayScore,
-          status: fixtures.status,
-        })
-        .from(fixtures)
-        .where(
-          and(
-            eq(fixtures.leagueId, o.leagueId),
-            eq(fixtures.seasonNumber, o.leagueSeason),
-            eq(fixtures.division, o.division),
-            eq(fixtures.status, "finished"),
-          ),
-        ),
-    ]);
-    const sorted = sortStandings(leagueClubs, played);
-    const rank = sorted.findIndex((c) => c.id === o.clubId) + 1;
-    ownedLeagues.push({
-      leagueId: o.leagueId,
-      leagueName: o.leagueName,
-      seasonNumber: o.leagueSeason,
-      weekNumber: o.leagueWeek,
-      clubName: o.clubName,
-      clubColor: o.clubColor,
-      clubColor2: o.clubColor2,
-      clubShort: o.clubShort,
-      division: o.division,
-      isCurrent: o.leagueId === ctx.league.id,
-      rank,
-      points: o.seasonPoints,
-      isCommissioner: o.leagueCommissioner === ctx.user.id,
-    });
-    totalBalance += Number(o.balanceCents);
-    const squadRows = await db
-      .select({ val: players.marketValueCents })
-      .from(players)
-      .where(eq(players.clubId, o.clubId));
-    totalSquadValue += squadRows.reduce((s, r) => s + Number(r.val), 0);
-  }
-
-  // 3. Trophies — every achievement on any club this user owns
-  const userClubIds = ownedRows.map((o) => o.clubId);
-  const trophyRows: ManagerProfile["trophies"] = [];
-  for (const cid of userClubIds) {
-    const tRows = await db
+  const leagueIds = ctx.ownedLeagues.map((o) => o.leagueId);
+  const [clubRows, played, awards] = await Promise.all([
+    db
       .select({
-        ach: achievements,
+        club: {
+          id: clubs.id,
+          name: clubs.name,
+          shortName: clubs.shortName,
+          color: clubs.color,
+          color2: clubs.color2,
+          division: clubs.division,
+          seasonPoints: clubs.seasonPoints,
+          seasonGoalsFor: clubs.seasonGoalsFor,
+          seasonGoalsAgainst: clubs.seasonGoalsAgainst,
+        },
+        league: {
+          id: leagues.id,
+          name: leagues.name,
+          seasonNumber: leagues.seasonNumber,
+          weekNumber: leagues.weekNumber,
+          createdByUserId: leagues.createdByUserId,
+        },
+      })
+      .from(clubs)
+      .innerJoin(leagues, eq(leagues.id, clubs.leagueId))
+      .where(inArray(clubs.leagueId, leagueIds)),
+    // Bu sezonun biten maçları: puan tablosundaki ikili averaj için. Kupa
+    // maçı 0. kümede durur, averaja girmez.
+    db
+      .select({
+        homeClubId: fixtures.homeClubId,
+        awayClubId: fixtures.awayClubId,
+        homeScore: fixtures.homeScore,
+        awayScore: fixtures.awayScore,
+        status: fixtures.status,
+      })
+      .from(fixtures)
+      .innerJoin(
+        leagues,
+        and(eq(leagues.id, fixtures.leagueId), eq(leagues.seasonNumber, fixtures.seasonNumber)),
+      )
+      .where(
+        and(
+          inArray(fixtures.leagueId, leagueIds),
+          eq(fixtures.status, "finished"),
+          ne(fixtures.division, 0),
+        ),
+      ),
+    db
+      .select({
+        clubId: achievements.clubId,
+        code: achievements.code,
+        payloadJson: achievements.payloadJson,
         leagueName: leagues.name,
       })
       .from(achievements)
       .innerJoin(leagues, eq(leagues.id, achievements.leagueId))
-      .where(eq(achievements.clubId, cid))
-      .orderBy(desc(achievements.awardedAt));
-    for (const r of tRows) {
-      const meta = ACHIEVEMENT_META[r.ach.code as AchievementCode];
-      if (!meta) continue;
-      let season: number | null = null;
-      try {
-        const p = JSON.parse(r.ach.payloadJson) as { season?: number };
-        if (typeof p.season === "number") season = p.season;
-      } catch {}
-      trophyRows.push({
-        code: r.ach.code as AchievementCode,
-        label: meta.label,
-        emoji: meta.emoji,
-        tint: meta.tint,
-        season,
-        leagueName: r.leagueName,
-        awardedAtMs: new Date(r.ach.awardedAt).getTime(),
-      });
-    }
-  }
+      .where(inArray(achievements.clubId, ctx.ownedLeagues.map((o) => o.clubId)))
+      .orderBy(desc(achievements.awardedAt)),
+  ]);
 
-  // 4. Transfer count across all owned clubs
-  let transfersMade = 0;
-  for (const cid of userClubIds) {
-    const t = await db
-      .select({ id: transferHistory.id })
-      .from(transferHistory)
-      .where(eq(transferHistory.toClubId, cid));
-    transfersMade += t.length;
-  }
+  const ownedLeagues = ctx.ownedLeagues.flatMap(({ clubId }) => {
+    const own = clubRows.find((r) => r.club.id === clubId);
+    if (!own) return [];
+    const { club, league } = own;
+    // Puan tablosuyla aynı sıralama, aynı kümede. Eskiden iki küme tek
+    // listede ve averajdan sonra eşitlik bozulmadan sıralanıyordu: tabloda
+    // 4. olan kulüp burada 5. görünüyordu.
+    const rivals = clubRows
+      .filter((r) => r.league.id === league.id && r.club.division === club.division)
+      .map((r) => r.club);
+    return {
+      leagueId: league.id,
+      leagueName: league.name,
+      seasonNumber: league.seasonNumber,
+      weekNumber: league.weekNumber,
+      clubName: club.name,
+      clubColor: club.color,
+      clubColor2: club.color2,
+      clubShort: club.shortName,
+      division: club.division,
+      isCurrent: league.id === ctx.league.id,
+      rank: sortStandings(rivals, played).findIndex((c) => c.id === clubId) + 1,
+      points: club.seasonPoints,
+      isCommissioner: league.createdByUserId === ctx.user.id,
+    };
+  });
 
   return {
     name: ctx.user.name,
     email: ctx.user.email,
-    joinedAtMs: new Date(ctx.user.createdAt).getTime(),
+    joinedAtMs: ctx.user.createdAt.getTime(),
     ownedLeagues,
-    trophies: trophyRows,
-    totals: {
-      leaguesPlayed: ownedLeagues.length,
-      championships: trophyRows.filter((t) => t.code === "champion").length,
-      cupsWon: trophyRows.filter((t) => t.code === "cup-winner").length,
-      perfectSeasons: trophyRows.filter((t) => t.code === "perfect-season").length,
-      totalSquadValueEur: Math.round(totalSquadValue / 100),
-      totalBalanceEur: Math.round(totalBalance / 100),
-      transfersMade,
-    },
+    // Kulüp kulüp, her kulübün en yeni kupası önde.
+    trophies: ctx.ownedLeagues.flatMap(({ clubId }) =>
+      awards
+        .filter((a) => a.clubId === clubId && a.code in ACHIEVEMENT_META)
+        .map((a) => ({
+          code: a.code as AchievementCode,
+          season: seasonOf(a.payloadJson),
+          leagueName: a.leagueName,
+        })),
+    ),
   };
 }

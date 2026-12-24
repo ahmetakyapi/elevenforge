@@ -9,6 +9,7 @@ import { Dialog } from "./dialog";
 import { TaskRow } from "./task-row";
 import { Stars } from "./stars";
 import s from "./decisions.module.css";
+import { euroShort } from "@/lib/utils";
 
 type ActiveSponsor = {
   id: string;
@@ -18,8 +19,6 @@ type ActiveSponsor = {
   seasonBonusCents: number;
   weeksLeft: number;
 };
-
-const fmtM = (cents: number) => `€${String(+(cents / 100_000_000).toFixed(2)).replace(".", ",")}M`;
 
 export function SponsorWidget({
   active,
@@ -75,9 +74,9 @@ export function SponsorWidget({
       {open && active && (
         <Dialog title={active.name} sub={`Anlaşman ${active.weeksLeft} hafta daha sürüyor.`} onClose={() => setOpen(false)}>
           <dl className={s.terms}>
-            <div><dt>Maç başı</dt><dd>{fmtM(active.payPerMatchCents)}</dd></div>
-            <div><dt>Galibiyet bonusu</dt><dd>{fmtM(active.bonusPerWinCents)}</dd></div>
-            <div><dt>Sezon sonu bonusu</dt><dd>{fmtM(active.seasonBonusCents)}</dd></div>
+            <div><dt>Maç başı</dt><dd>{euroShort(active.payPerMatchCents)}</dd></div>
+            <div><dt>Galibiyet bonusu</dt><dd>{euroShort(active.bonusPerWinCents)}</dd></div>
+            <div><dt>Sezon sonu bonusu</dt><dd>{euroShort(active.seasonBonusCents)}</dd></div>
           </dl>
         </Dialog>
       )}
@@ -103,8 +102,8 @@ export function SponsorWidget({
                         {sp.name} <Stars tier={sp.tier} />
                       </b>
                       <p>
-                        Maç başı {fmtM(sp.payPerMatchCents)}, galibiyet {fmtM(sp.bonusPerWinCents)}, sezon sonu{" "}
-                        {fmtM(sp.seasonBonusCents)}. {sp.weeks} hafta sürer.
+                        Maç başı {euroShort(sp.payPerMatchCents)}, galibiyet {euroShort(sp.bonusPerWinCents)}, sezon sonu{" "}
+                        {euroShort(sp.seasonBonusCents)}. {sp.weeks} hafta sürer.
                       </p>
                     </div>
                     <button type="button" className="btn" disabled={!eligible || pending} onClick={() => sign(sp.id)}>

@@ -7,9 +7,8 @@ import { Dialog } from "./dialog";
 import { TaskRow } from "./task-row";
 import s from "./decisions.module.css";
 import { upgradeStadium, upgradeTraining } from "./upgrade-actions";
-
-const COST_BY_LEVEL = [0, 500_000_000, 1_000_000_000, 2_000_000_000, 4_000_000_000, 0];
-const fmtM = (cents: number) => `€${+(cents / 100_000_000).toFixed(1).replace(".", ",")}M`;
+import { homeAdvantage, upgradeCostCents } from "@/lib/facilities";
+import { euroShort } from "@/lib/utils";
 
 export function UpgradeWidget({
   stadiumLevel,
@@ -32,7 +31,7 @@ export function UpgradeWidget({
       }
       toast({
         icon: kind === "stadium" ? <Building2 size={18} /> : <Dumbbell size={18} />,
-        title: kind === "stadium" ? "Stadyum yükseltildi" : "Tesis yükseltildi",
+        title: kind === "stadium" ? "Stadyum Yükseltildi" : "Tesis Yükseltildi",
         body: `Yeni seviye ${res.newLevel}`,
         accent: "var(--emerald)",
       });
@@ -45,14 +44,14 @@ export function UpgradeWidget({
       Icon: Building2,
       label: "Stadyum",
       level: stadiumLevel,
-      effect: `Ev avantajı +${(0.5 * (stadiumLevel - 1) + 2.5).toFixed(1).replace(".", ",")}`,
+      effect: `Evindeki maçlarda gücüne +${homeAdvantage(stadiumLevel).toFixed(1).replace(".", ",")}`,
     },
     {
       kind: "training" as const,
       Icon: Dumbbell,
       label: "Antrenman Tesisi",
       level: trainingLevel,
-      effect: "Gençler daha hızlı gelişir",
+      effect: "Antrenman hızlanır, altyapıdan daha iyi gençler çıkar",
     },
   ];
 
@@ -79,7 +78,7 @@ export function UpgradeWidget({
                     <p>{p.effect}</p>
                   </div>
                   <button type="button" className="btn" disabled={maxed || pending} onClick={() => upgrade(p.kind)}>
-                    {maxed ? "En Üst Seviye" : `Yükselt, ${fmtM(COST_BY_LEVEL[p.level] ?? 0)}`}
+                    {maxed ? "En Üst Seviye" : `Yükselt, ${euroShort(upgradeCostCents(p.level) ?? 0)}`}
                   </button>
                 </div>
               );

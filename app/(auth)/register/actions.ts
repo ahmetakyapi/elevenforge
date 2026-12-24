@@ -1,127 +1,74 @@
 "use server";
 
 import { hash } from "bcryptjs";
-import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { signIn } from "@/auth";
 import { db } from "@/lib/db";
-import { clientIpFrom, rateLimit } from "@/lib/rate-limit";
+import { clientIpFrom, rateLimit, tooMany } from "@/lib/rate-limit";
 import { users } from "@/lib/schema";
 import { createStarterLeague } from "@/lib/actions/create-league";
-import { joinLeagueByInviteCode } from "@/lib/actions/join-league";
+import { loadInvite } from "@/lib/queries/joinable";
 import {
   displayNameSchema,
   emailSchema,
   inviteCodeSchema,
   passwordSchema,
   validate,
+  type ActionFailure,
 } from "@/lib/validation";
 
 const registerSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
   teamName: displayNameSchema,
-  inviteCode: z
-    .union([inviteCodeSchema, z.literal("")])
-    .optional()
-    .transform((v) => (v ? v : undefined)),
+  inviteCode: z.union([z.literal(""), inviteCodeSchema]),
 });
 
-type RegisterResult =
-  | {
-      ok: true;
-      userId: string;
-      inviteCode?: string;
-      joinedExisting: boolean;
-    }
-  | { ok: false; error: string };
-
-export async function register(input: {
-  email: string;
-  password: string;
-  teamName: string;
-  inviteCode?: string;
-}): Promise<RegisterResult> {
-  // Registration is unauthenticated and each success writes ~400 rows (16
-  // clubs, 361 players, 120 fixtures). Left open it is the cheapest way to
-  // fill the database, so it is throttled per IP before any work happens.
-  const ip = clientIpFrom(await headers());
-  const limited = rateLimit(`register:${ip}`, 5, 60 * 60_000);
-  if (!limited.ok) {
-    return {
-      ok: false,
-      error: "Çok fazla kayıt denemesi. Bir süre sonra tekrar dene.",
-    };
-  }
-
+/**
+ * Hesabı açar. Kodla gelen hiçbir lige sokulmaz: kulübünü lobide kendi seçer
+ * (/lobby?kod=...). Kodsuz gelenin kendi ligi kurulur, davet kodu döner.
+ */
+export async function register(
+  input: z.input<typeof registerSchema>,
+): Promise<{ ok: true; inviteCode: string } | ActionFailure> {
   const parsed = validate(registerSchema, input);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
-  const { email, password, teamName } = parsed.data;
-  const inviteCode = parsed.data.inviteCode ?? "";
+  if (!parsed.ok) return parsed;
+  const { email, password, teamName, inviteCode } = parsed.data;
+  const ip = clientIpFrom(await headers());
 
-  const passwordHash = await hash(password, 12);
-  let inserted: typeof users.$inferSelect | undefined;
-  try {
-    // Let the unique index on users.email decide the race. A check-then-insert
-    // lets two simultaneous signups for the same address both pass the check.
-    [inserted] = await db
-      .insert(users)
-      .values({ email, passwordHash, name: teamName })
-      .returning();
-  } catch {
-    return { ok: false, error: "Bu e-posta zaten kayıtlı." };
+  // Yanlış kod hesap açılmadan söylenir: açılmış hesapla yeniden denense
+  // "zaten kayıtlı" çıkardı, kendi ligine düşürmek de katıldı sandırırdı.
+  if (inviteCode) {
+    const tried = rateLimit(`invite:${ip}`, 10, 60_000);
+    if (!tried.ok) return tooMany(tried.retryAfterMs);
+    const invite = await loadInvite(inviteCode);
+    if (!invite.ok) return invite;
   }
-  if (!inserted) return { ok: false, error: "Kayıt oluşturulamadı." };
 
-  let resultInviteCode: string | undefined;
-  let joinedExisting = false;
+  // Her yeni lig ~1.600 satır yazar ve kayıt oturum istemez; IP başına
+  // sınırlıdır. Kodla gelen tek satır yazar, aynı evdeki arkadaşlar takılmasın.
+  const limited = inviteCode
+    ? rateLimit(`register-invited:${ip}`, 20, 60 * 60_000)
+    : rateLimit(`register:${ip}`, 5, 60 * 60_000);
+  if (!limited.ok) return tooMany(limited.retryAfterMs);
 
-  if (inviteCode.length > 0) {
-    // Friend's league: claim a bot slot. If the code is bad, fall back to
-    // creating a fresh starter league so the user is never stuck.
-    const join = await joinLeagueByInviteCode({
-      userId: inserted.id,
-      inviteCode,
-      teamName,
-    });
-    if (join.ok) {
-      resultInviteCode = inviteCode;
-      joinedExisting = true;
-    } else {
-      // Do NOT silently fall back to a fresh private league. Someone who
-      // typed a code is trying to join their friends; dropping them into a
-      // league of their own — same UI, their own invite code — looks like it
-      // worked, and they only discover otherwise when nobody else appears.
-      //
-      // Roll the account back so the retry is clean: leaving the user row
-      // behind would make the second attempt fail with "e-posta zaten
-      // kayıtlı" and strand them entirely.
-      await db.delete(users).where(eq(users.id, inserted.id));
-      return {
-        ok: false,
-        error:
-          join.error ??
-          "Davet kodu geçersiz ya da lig dolu. Kodu kontrol edip tekrar dene.",
-      };
-    }
-  } else {
-    const fresh = await createStarterLeague({
-      userId: inserted.id,
-      teamName,
-    });
-    resultInviteCode = fresh.inviteCode;
-  }
+  // Aynı anda gelen iki kayıttan hangisinin geçeceğine e-postanın benzersiz
+  // indeksi karar verir; önce bakıp sonra yazmak ikisini de geçirirdi.
+  const [user] = await db
+    .insert(users)
+    .values({ email, passwordHash: await hash(password, 12), name: teamName })
+    .onConflictDoNothing({ target: users.email })
+    .returning();
+  if (!user) return { ok: false, error: "Bu e-posta zaten kayıtlı." };
+
+  const league = inviteCode ? null : await createStarterLeague({ userId: user.id, teamName });
 
   try {
-    await signIn("credentials", {
-      email,
-      password,
-      redirect: false,
-    });
+    await signIn("credentials", { email, password, redirect: false });
   } catch {
-    // Registration succeeded; if auto-sign-in fails the user can log in.
+    // Hesap açıldı; kendiliğinden girilemezse giriş sayfasından girer.
   }
 
-  return { ok: true, userId: inserted.id, inviteCode: resultInviteCode, joinedExisting };
+  return { ok: true, inviteCode: league?.inviteCode ?? inviteCode };
 }

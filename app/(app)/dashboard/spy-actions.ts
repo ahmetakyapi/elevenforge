@@ -1,21 +1,19 @@
 "use server";
 
-import { and, eq, gt, or } from "drizzle-orm";
+import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { requireLeagueContext } from "@/lib/session";
+import { planForFixture } from "@/lib/ai/game-plan";
+import { db } from "@/lib/db";
+import { squadsOf } from "@/lib/engine/play";
 import { slotsOf } from "@/lib/formations";
 import { parseLineup, resolveLineup } from "@/lib/lineup";
-import { creditClub, debitClub } from "@/lib/money";
-import { db } from "@/lib/db";
-import {
-  clubs,
-  feedEvents,
-  fixtures,
-  players,
-  tacticSpies,
-} from "@/lib/schema";
+import { debitClub } from "@/lib/money";
+import { clubs, feedEvents, fixtures, players, tacticSpies } from "@/lib/schema";
+import { requireLeagueContext } from "@/lib/session";
+import { tacticsFrom } from "@/lib/tactics";
+import { euroM } from "@/lib/utils";
 
-const SPY_COST_CENTS = 100_000_000; // €1M
+const SPY_COST_CENTS = 100_000_000;
 
 export type SpyReport = {
   formation: string;
@@ -28,153 +26,101 @@ export type SpyReport = {
   width?: number;
   aggression?: number;
   lineup: Array<{ name: string; role: string; ovr: number; pos: string }>;
-  cached: boolean; // true if reused without re-charging
+  /** Bu maç için daha önce alınmış rapor; yeniden ücret alınmadı. */
+  cached: boolean;
   targetName: string;
 };
 
+class Refusal extends Error {}
+
 /**
- * Send a tactic spy at the user's next opponent. Cost: €1M (charged once
- * per fixture). Returns the opponent's current formation, tactic dials,
- * and projected starting XI sorted by overall.
+ * Sıradaki rakibin on birini ve taktiğini öğrenir. Maç başına bir kez ödenir,
+ * aynı maçın raporu yeniden açılınca ücret alınmaz.
  *
- * Replayable for the same fixture without re-charging — the row is the
- * receipt. Re-running for a different fixture costs again.
+ * Bot rakip kadrosunu maç gününde kurar; rapor onun o gün kuracağı planı aynı
+ * hesapla çıkarır. İnsan rakibin raporu o anki kaydıdır, sonradan değişebilir.
  */
 export async function sendSpy(): Promise<
-  | { ok: true; report: SpyReport }
-  | { ok: false; error: string }
+  { ok: true; report: SpyReport } | { ok: false; error: string }
 > {
-  const ctx = await requireLeagueContext();
-  const now = new Date();
-
-  // Find the user's next scheduled fixture.
-  const upcoming = await db
+  const { club, league } = await requireLeagueContext();
+  const [next] = await db
     .select()
     .from(fixtures)
     .where(
       and(
-        eq(fixtures.leagueId, ctx.league.id),
+        eq(fixtures.leagueId, league.id),
+        eq(fixtures.seasonNumber, league.seasonNumber),
         eq(fixtures.status, "scheduled"),
-        gt(fixtures.scheduledAt, now),
-        or(
-          eq(fixtures.homeClubId, ctx.club.id),
-          eq(fixtures.awayClubId, ctx.club.id),
-        ),
+        or(eq(fixtures.homeClubId, club.id), eq(fixtures.awayClubId, club.id)),
       ),
     )
-    .orderBy(fixtures.scheduledAt)
+    .orderBy(asc(fixtures.weekNumber))
     .limit(1);
-  const next = upcoming[0];
   if (!next) return { ok: false, error: "Önündeki maç yok." };
-
-  const targetId =
-    next.homeClubId === ctx.club.id ? next.awayClubId : next.homeClubId;
-
-  const [target] = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.id, targetId))
-    .limit(1);
+  const targetId = next.homeClubId === club.id ? next.awayClubId : next.homeClubId;
+  const [[target], [known], men] = await Promise.all([
+    db.select().from(clubs).where(eq(clubs.id, targetId)),
+    db
+      .select()
+      .from(tacticSpies)
+      .where(and(eq(tacticSpies.fromClubId, club.id), eq(tacticSpies.fixtureId, next.id))),
+    db.select().from(players).where(inArray(players.clubId, [club.id, targetId])),
+  ]);
   if (!target) return { ok: false, error: "Rakip bulunamadı." };
-
-  // Idempotency: if we already spied this fixture, return the cached row.
-  const existing = await db
-    .select()
-    .from(tacticSpies)
-    .where(
-      and(
-        eq(tacticSpies.fromClubId, ctx.club.id),
-        eq(tacticSpies.fixtureId, next.id),
-      ),
-    )
-    .limit(1);
-  if (existing.length > 0) {
-    const parsed = JSON.parse(existing[0].resultJson);
+  if (known) {
     return {
       ok: true,
-      report: { ...parsed, cached: true, targetName: target.name },
+      report: { ...JSON.parse(known.resultJson), cached: true, targetName: target.name },
     };
   }
 
-  if (ctx.club.balanceCents < SPY_COST_CENTS) {
-    return { ok: false, error: `Bütçe yetersiz (€${SPY_COST_CENTS / 100 / 1_000_000}M gerek).` };
-  }
-
-  // The opponent's ACTUAL projected XI.
-  //
-  // This used to re-derive the eleven with a private copy of the old
-  // top-11-by-overall logic, hardcoded to 4-4-2 — so a €1M intelligence
-  // report showed a back four against a side that plays 5-3-2, and ignored
-  // the manager's saved team sheet entirely. Sharing resolveLineup means the
-  // report is exactly what will take the field.
-  const squad = await db
-    .select()
-    .from(players)
-    .where(eq(players.clubId, target.id));
-  const resolved = resolveLineup(
-    squad,
-    target.formation,
-    parseLineup(target.lineupJson),
-  );
-  const shape = slotsOf(target.formation);
-  const lineup = resolved.slots.flatMap((p, i) => (p ? [{ p, role: shape[i].r }] : [])).map(({ p, role }) => ({
-    name: p.name,
-    role,
-    ovr: p.overall,
-    pos: p.position,
-  }));
-
+  const squads = squadsOf(men);
+  const squad = squads.get(targetId) ?? [];
+  const plan =
+    target.aiManaged && !target.ownerUserId
+      ? planForFixture({ clubId: targetId, fixture: next, squadOf: (id) => squads.get(id) ?? [] })
+      : null;
+  const { formation, ...dials } = plan
+    ? { ...plan.dials, formation: plan.formation }
+    : tacticsFrom(target);
+  const sheet = resolveLineup(squad, formation, plan?.lineup ?? parseLineup(target.lineupJson));
   const payload = {
-    formation: target.formation,
-    mentality: target.mentality,
-    pressing: target.pressing,
-    tempo: target.tempo,
-    defLine: target.defLine,
-    passingStyle: target.passingStyle,
-    width: target.width,
-    aggression: target.aggression,
-    lineup,
+    formation,
+    ...dials,
+    lineup: slotsOf(formation).flatMap((slot, i) => {
+      const p = sheet.slots[i];
+      return p ? [{ name: p.name, role: slot.r, ovr: p.overall, pos: p.position }] : [];
+    }),
   };
 
-  // Charge first with a guarded debit — the balance read above is a session
-  // snapshot and two clicks could both pass it. Refund if the receipt row
-  // cannot be written (unique index on club+fixture), so a duplicate request
-  // never costs the manager twice.
-  const paid = await debitClub(ctx.club.id, SPY_COST_CENTS, undefined, {
-    kind: "scout",
-    note: "Casus raporu",
-  });
-  if (!paid) {
-    return {
-      ok: false,
-      error: `Bütçe yetersiz (€${SPY_COST_CENTS / 100 / 1_000_000}M gerek).`,
-    };
-  }
   try {
-    await db.insert(tacticSpies).values({
-      leagueId: ctx.league.id,
-      fromClubId: ctx.club.id,
-      targetClubId: target.id,
-      fixtureId: next.id,
-      resultJson: JSON.stringify(payload),
+    await db.transaction(async (tx) => {
+      const paid = await debitClub(club.id, SPY_COST_CENTS, tx, { kind: "scout", note: "Casus raporu" });
+      if (!paid) throw new Refusal(`Bütçe yetersiz (${euroM(SPY_COST_CENTS)} gerek).`);
+      const filed = await tx
+        .insert(tacticSpies)
+        .values({
+          leagueId: league.id,
+          fromClubId: club.id,
+          targetClubId: targetId,
+          fixtureId: next.id,
+          resultJson: JSON.stringify(payload),
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (filed.length === 0) throw new Refusal("Bu maç için zaten casus gönderdin.");
+      await tx.insert(feedEvents).values({
+        leagueId: league.id,
+        clubId: club.id,
+        eventType: "scout",
+        text: `${club.name}, sıradaki rakibi ${target.name} için casus gönderdi.`,
+      });
     });
-  } catch {
-    await creditClub(ctx.club.id, SPY_COST_CENTS, undefined, {
-      kind: "transfer_refund",
-      note: "Casus iadesi",
-    });
-    return { ok: false, error: "Bu maç için zaten casus gönderdin." };
+  } catch (err) {
+    if (err instanceof Refusal) return { ok: false, error: err.message };
+    throw err;
   }
-  await db.insert(feedEvents).values({
-    leagueId: ctx.league.id,
-    clubId: ctx.club.id,
-    eventType: "scout",
-    text: `${ctx.club.name} ${target.name} kampına casus yolladı, taktik raporu hazır.`,
-  });
-
   revalidatePath("/dashboard");
-  return {
-    ok: true,
-    report: { ...payload, cached: false, targetName: target.name },
-  };
+  return { ok: true, report: { ...payload, cached: false, targetName: target.name } };
 }

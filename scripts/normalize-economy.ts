@@ -29,10 +29,9 @@
  *   ALLOW_REMOTE_WRITES=1 npx tsx scripts/normalize-economy.ts --apply
  */
 import "./load-env";
-import { eq } from "drizzle-orm";
 import { db } from "./../lib/db";
 import { seasonBudgetCents } from "../lib/economy";
-import { resetClubBalance } from "../lib/money";
+import { resetClubBalances } from "../lib/money";
 import { clubs, leagues } from "../lib/schema";
 
 const APPLY = process.argv.includes("--apply");
@@ -55,7 +54,7 @@ async function main() {
   const moves: Array<{ name: string; league: string; from: number; to: number }> = [];
   for (const c of clubRows) {
     const from = Number(c.balanceCents);
-    const to = seasonBudgetCents(c.prestige);
+    const to = seasonBudgetCents(c.prestige, c.division);
     totalBefore += from;
     totalAfter += to;
     if (from !== to) {
@@ -85,20 +84,22 @@ async function main() {
     return;
   }
 
-  let done = 0;
-  for (const c of clubRows) {
-    const to = seasonBudgetCents(c.prestige);
-    if (Number(c.balanceCents) === to) continue;
-    await resetClubBalance(c.id, to);
-    done++;
+  for (const l of leagueRows) {
+    await resetClubBalances(
+      db,
+      l.id,
+      clubRows
+        .filter((c) => c.leagueId === l.id)
+        .map((c) => ({ clubId: c.id, opensAtCents: seasonBudgetCents(c.prestige, c.division) })),
+    );
   }
-  console.log(`\n✓ ${done} kulübün bakiyesi güncellendi (hepsi deftere işlendi).`);
+  console.log(`\n✓ ${moves.length} kulübün bakiyesi güncellendi (hepsi deftere işlendi).`);
 
   // Re-read, so the confirmation is what the database says rather than what
   // this script believes it wrote.
-  const after = await db.select({ id: clubs.id, balanceCents: clubs.balanceCents, prestige: clubs.prestige }).from(clubs);
+  const after = await db.select().from(clubs);
   const wrong = after.filter(
-    (c) => Number(c.balanceCents) !== seasonBudgetCents(c.prestige),
+    (c) => Number(c.balanceCents) !== seasonBudgetCents(c.prestige, c.division),
   );
   console.log(
     wrong.length === 0

@@ -162,14 +162,15 @@ export function generatePlayer(opts: {
   nationality: string;
   position: Position;
   age: number;
-  /** 0-1 quality band. */
-  tier: number;
+  /** 0-1 quality band, or the exact rating when the caller has its own rule. */
+  quality: number | Rating;
   role?: string;
   rng?: () => number;
 }): GeneratedPlayer {
   const r = opts.rng ?? Math.random;
   const role = opts.role ?? rollRole(opts.position, r);
-  const { overall, potential } = rollRating(opts.age, opts.tier, r);
+  const { overall, potential } =
+    typeof opts.quality === "number" ? rollRating(opts.age, opts.quality, r) : opts.quality;
   const attrs = attributesFor(overall, role, r);
   const value = marketValueCents(overall, potential, opts.age, opts.position);
   return {
@@ -219,6 +220,24 @@ const INTL_LAST = [
   "Kowalski", "Nowak", "Brandt", "Keller",
 ];
 
+/** Kaşif yolladığın ülkeden gelen uydurma oyuncu, o ülkeden biri gibi anılır. */
+const BY_NATION: Record<string, [string[], string[]]> = {
+  BR: [["Caio", "Renan", "Wesley", "Igor", "Yuri", "Luan", "Everton", "Kauã", "Breno", "Murilo", "Vitor", "Ramon"], ["Barbosa", "Cardoso", "Teixeira", "Moura", "Batista", "Nogueira", "Farias", "Peixoto", "Rezende", "Macedo", "Viana", "Queiroz"]],
+  AR: [["Facundo", "Gonzalo", "Nahuel", "Tomás", "Ezequiel", "Bautista", "Joaquín", "Ramiro", "Leandro", "Agustín", "Franco", "Matías"], ["Aguirre", "Benítez", "Cabrera", "Domínguez", "Escobar", "Ferreyra", "Godoy", "Luna", "Medina", "Paredes", "Quiroga", "Sosa"]],
+  FR: [["Hugo", "Mathis", "Théo", "Enzo", "Bastien", "Florian", "Yanis", "Clément", "Romain", "Valentin", "Loïc", "Rayan"], ["Lefèvre", "Mercier", "Garnier", "Chevalier", "Fontaine", "Perrin", "Roussel", "Marchand", "Colin", "Barbier", "Renaud", "Caron"]],
+  ES: [["Iker", "Álvaro", "Hugo", "Unai", "Aitor", "Rubén", "Sergio", "Marcos", "Adrià", "Gorka", "Íñigo", "Jaime"], ["Ibáñez", "Lozano", "Cano", "Prieto", "Calvo", "Vega", "Herrero", "Campos", "Crespo", "Pastor", "Rubio", "Sanz"]],
+  PT: [["Tiago", "Gonçalo", "Diogo", "Duarte", "Nuno", "Miguel", "Afonso", "Simão", "Martim", "Rodrigo", "Vasco", "Hélder"], ["Almeida", "Marques", "Lopes", "Pinto", "Tavares", "Correia", "Monteiro", "Baptista", "Cunha", "Freitas", "Magalhães", "Seabra"]],
+  NL: [["Daan", "Sem", "Thijs", "Lars", "Jesse", "Bram", "Joris", "Stijn", "Koen", "Niels", "Teun", "Wout"], ["Hendriks", "Dekker", "Smit", "Mulder", "Bos", "Vermeer", "Postma", "Kuiper", "Hoekstra", "Willems", "Prins", "Scholten"]],
+  DE: [["Leon", "Lukas", "Niklas", "Jannik", "Moritz", "Fabian", "Tobias", "Marvin", "Felix", "Henrik", "Paul", "Simon"], ["Hoffmann", "Krüger", "Lehmann", "Vogel", "Winkler", "Lorenz", "Baumann", "Seidel", "Pohl", "Engel", "Busch", "Arnold"]],
+  IT: [["Matteo", "Davide", "Simone", "Alessio", "Lorenzo", "Riccardo", "Gabriele", "Nicolò", "Edoardo", "Tommaso", "Pietro", "Michele"], ["Galli", "Conti", "Ricci", "Greco", "Fontana", "Rinaldi", "Caruso", "Ferrara", "Vitale", "Pellegrino", "Sala", "Monti"]],
+  EN: [["Harry", "Callum", "Ethan", "Jack", "Oliver", "Kieran", "Lewis", "Ashley", "Reece", "Tyler", "Connor", "Joe"], ["Walters", "Barker", "Holmes", "Fletcher", "Dawson", "Marsh", "Hughes", "Porter", "Chapman", "Webb", "Harding", "Lowe"]],
+  SN: [["Mamadou", "Cheikh", "Pape", "Abdou", "Ousmane", "Modou", "Babacar", "Assane", "Lamine", "Seydou", "Alioune", "Malick"], ["Ndiaye", "Fall", "Diop", "Sarr", "Cissé", "Faye", "Gueye", "Sow", "Ba", "Thiam", "Camara", "Seck"]],
+  NG: [["Chinedu", "Emeka", "Tunde", "Segun", "Obinna", "Uche", "Kelechi", "Ifeanyi", "Femi", "Kunle", "Chidi", "Bright"], ["Okafor", "Eze", "Adeyemi", "Balogun", "Nwosu", "Obi", "Okoro", "Ibe", "Afolabi", "Musa", "Onyeka", "Adewale"]],
+  MA: [["Achraf", "Hamza", "Ayoub", "Soufiane", "Bilal", "Anas", "Zakaria", "Nabil", "Ilias", "Reda", "Walid", "Oussama"], ["Benali", "Amrani", "Tazi", "Berrada", "Alaoui", "Chakir", "Idrissi", "Fassi", "Lahlou", "Mansouri", "Bennani", "Kabbaj"]],
+  RS: [["Miloš", "Luka", "Nemanja", "Uroš", "Vuk", "Filip", "Marko", "Aleksa", "Ognjen", "Strahinja", "Lazar", "Dušan"], ["Jovanović", "Nikolić", "Ilić", "Pavlović", "Stanković", "Ristić", "Lukić", "Simić", "Vasić", "Đorđević", "Popović", "Marković"]],
+  HR: [["Ivan", "Josip", "Ante", "Domagoj", "Marin", "Karlo", "Borna", "Fran", "Mislav", "Roko", "Toni", "Dino"], ["Babić", "Marić", "Jurić", "Knežević", "Vuković", "Perić", "Matić", "Radić", "Šarić", "Pavić", "Bašić", "Grgić"]],
+};
+
 const NATS = ["TR", "BR", "AR", "FR", "ES", "PT", "NL", "DE", "IT", "SN", "MA", "NG", "RS", "HR", "SE", "DK"];
 
 /**
@@ -227,11 +246,21 @@ const NATS = ["TR", "BR", "AR", "FR", "ES", "PT", "NL", "DE", "IT", "SN", "MA", 
  * Turkish-weighted, because this is a Turkish league and a market where four
  * out of five arrivals are foreign reads as someone else's game.
  */
-export function inventName(r: () => number = Math.random): {
+export function inventName(
+  r: () => number = Math.random,
+  turkishShare = 0.55,
+  nation?: string,
+): {
   name: string;
   nat: string;
 } {
-  if (r() < 0.55) {
+  const pick = (list: readonly string[]) => list[Math.floor(r() * list.length)];
+  const home = nation ? BY_NATION[nation] : undefined;
+  if (nation && home) return { name: `${pick(home[0])} ${pick(home[1])}`, nat: nation };
+  if (nation && nation !== "TR") {
+    return { name: `${pick(INTL_FIRST)} ${pick(INTL_LAST)}`, nat: nation };
+  }
+  if (nation === "TR" || r() < turkishShare) {
     return {
       name: `${TR_FIRST[Math.floor(r() * TR_FIRST.length)]} ${TR_LAST[Math.floor(r() * TR_LAST.length)]}`,
       nat: "TR",
@@ -241,4 +270,28 @@ export function inventName(r: () => number = Math.random): {
     name: `${INTL_FIRST[Math.floor(r() * INTL_FIRST.length)]} ${INTL_LAST[Math.floor(r() * INTL_LAST.length)]}`,
     nat: NATS[Math.floor(r() * NATS.length)],
   };
+}
+
+/**
+ * Ligde kullanılmayan bir ad ve uyruk; bulduğu adı `taken` kümesine ekler. Aynı
+ * ligde iki Emre Yılmaz hata gibi görünür. Havuz tükenirse araya ikinci bir ad
+ * girer.
+ */
+export function freshName(
+  taken: Set<string>,
+  r: () => number = Math.random,
+  turkishShare?: number,
+  nation?: string,
+): { name: string; nat: string } {
+  let picked = inventName(r, turkishShare, nation);
+  for (let i = 0; i < 40 && taken.has(picked.name); i++) {
+    picked = inventName(r, turkishShare, nation);
+  }
+  if (taken.has(picked.name)) {
+    const [first, ...rest] = picked.name.split(" ");
+    const middle = TR_FIRST[Math.floor(r() * TR_FIRST.length)];
+    picked = { ...picked, name: [first, middle, ...rest].join(" ") };
+  }
+  taken.add(picked.name);
+  return picked;
 }

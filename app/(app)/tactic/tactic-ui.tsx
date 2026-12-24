@@ -1,38 +1,46 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition, type DragEvent } from "react";
-import { Bandage, Check, ChevronDown, CircleAlert, Plus, RotateCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useTransition, type DragEvent, type ReactNode } from "react";
+import { Check, CircleAlert, Plus } from "lucide-react";
 import { SectionTitle } from "@/components/layout/section-title";
 import { Shirt, type KitClub } from "@/components/ui/crest";
 import { RollingNumber } from "@/components/ui/rolling-number";
 import { useToast } from "@/components/ui/toast";
+import { teamPower } from "@/lib/engine/power";
+import { familiarity, FORMATION_KEYS, FORMATIONS, freshness, slotFit, slotRating } from "@/lib/formations";
+import { autoLineup, isAvailable } from "@/lib/lineup";
 import { roleName, roleNames } from "@/lib/role-names";
-import type { Formation, Player } from "@/types";
-import { Dialog } from "../dashboard/dialog";
-import { TACTIC_DIALS, TACTIC_KEYS, TACTIC_STYLES, type TacticDial, type TacticKey } from "@/lib/tactics";
-import { familiarity } from "@/lib/formations";
-import { teamPower, type PowerPlayer } from "@/lib/engine/power";
-import { loadTacticPreset, saveSubPlan, saveTacticPreset, type TacticPreset } from "./actions";
-import { assignStarters, FORMATION_KEYS, FORMATIONS, rated, ratingAt, slotScore, startersFromSaved } from "./formations";
-import { saveLineup } from "./lineup-actions";
-import { filledSubs, SubPlan, threeSubs, type Sub } from "./sub-plan";
+import { TACTIC_DIALS, TACTIC_STYLES, type TacticDial } from "@/lib/tactics";
+import type { Formation } from "@/types";
+import { saveTactic } from "./actions";
+import { Presets } from "./presets";
+import { openPreset, ratingAt, readDraft, reseat, settle, styleOf, swap, unanswered, valueLine, writeDraft } from "./sheet";
+import type { Draft, Preset, Spot, TacticPlayer, View } from "./sheet";
+import { useStored, writeStored } from "./stored";
+import { SubPlan } from "./sub-plan";
 import s from "./tactic.module.css";
 
-export type TacticUiProps = {
+type TacticUiProps = {
+  clubId: string;
   club: KitClub;
-  squad: Player[];
-  initial: { formation: Formation } & Record<TacticKey, number>;
-  presets: Array<TacticPreset | null>;
-  subPlan: Sub[];
-  /** Teknik direktörün kayıtlı kadrosu (clubs.lineup_json). */
-  savedXi: string[];
-  savedBench: string[];
+  squad: TacticPlayer[];
+  /** Kulübün kayıtlı taktiği. */
+  saved: Draft;
+  presets: Array<Preset | null>;
+  /** Sunucunun saati: kimin iyileştiğine iki taraf da aynı ana göre karar verir. */
+  now: Date;
 };
 
-const PRESETS = ["A", "B", "C", "D", "E", "F", "G"] as const;
 const lower = (t: string) => t[0].toLocaleLowerCase("tr") + t.slice(1);
-const idOf = (p: Player) => p.id ?? p.n;
-const idsOf = (list: Array<Player | null>) => list.map((p) => (p ? idOf(p) : null));
+const upper = (t: string) => t[0].toLocaleUpperCase("tr") + t.slice(1);
+const byRating = (role: string) => (a: TacticPlayer, b: TacticPlayer) => slotRating(b, role) - slotRating(a, role);
+
+/** "sakat, 6 gün" ya da "cezalı, 1 maç" */
+const absence = (p: TacticPlayer) =>
+  [p.status === "suspended" ? "cezalı" : "sakat", p.outFor].filter(Boolean).join(", ");
+
+/** Çıkanı seçilmemiş değişiklik kaydedilmez, fark da sayılmaz. */
+const withoutBlanks = (sheet: Draft): Draft => ({ ...sheet, plan: sheet.plan.filter((item) => item.outId) });
 
 /** Sahada yer dar: uzun adın ilk adı baş harfe iner, telefonda düşer. */
 function PitchName({ name }: { name: string }) {
@@ -41,178 +49,164 @@ function PitchName({ name }: { name: string }) {
   return <><i>{first[0]}. </i>{rest.join(" ")}</>;
 }
 
-/** Taşınan ya da seçilen oyuncu: sahadaki bir yer ya da yedekteki biri. */
-type Pick = { type: "pitch"; slot: number } | { type: "bench"; id: string };
-
 const TABS = [
   { key: "bench", label: "Yedekler" },
   { key: "dials", label: "Oyun Planı" },
   { key: "subs", label: "Değişiklikler" },
 ] as const;
 
-export default function TacticUi({ club, squad, initial, presets, subPlan, savedXi, savedBench }: TacticUiProps) {
-  const [formation, setFormation] = useState<Formation>(initial.formation);
-  /* Yedi ayrı state değil tek kayıt: sekizinci ayar eklendiğinde onu unutan
-     yer, ayarın üstüne sessizce nötr değer yazmasın. */
-  const [dials, setDials] = useState<Record<TacticKey, number>>(() =>
-    Object.fromEntries(TACTIC_KEYS.map((k) => [k, initial[k]])) as Record<TacticKey, number>,
-  );
-  const [preset, setPreset] = useState(0);
-  const [presetState, setPresetState] = useState(presets);
-  /* Kadro kimliklerle tutulur, oyuncu nesnesi her çizimde `squad`dan okunur:
-     sunucudan taze veri gelince dizilen on bir bozulmaz.
+export default function TacticUi({ clubId, club, squad, saved, presets, now }: TacticUiProps) {
+  const key = `ef.tactic.${clubId}`;
+  const stored = useStored(key);
+  const kept = useMemo(() => settle(saved, squad, now), [saved, squad, now]);
+  const { view, sheet } = useMemo(() => {
+    const draft = readDraft(stored);
+    return draft ? settle(draft, squad, now) : kept;
+  }, [stored, kept, squad, now]);
+  const complete = withoutBlanks(sheet);
+  const dirty = writeDraft(complete) !== writeDraft(withoutBlanks(kept.sheet));
 
-     Eskiden bir effect ilk açılışta da çalışıp kayıtlı on biri otomatik
-     seçimle eziyordu; kaydedilen kadro ekrana hiç gelmiyordu. Otomatik seçim
-     artık yalnız diziliş GERÇEKTEN değişince çalışır. */
-  const [xi, setXi] = useState<Array<string | null>>(() =>
-    idsOf(startersFromSaved(squad, initial.formation, savedXi)),
-  );
-  const [dirty, setDirty] = useState(false);
-  const [subs, setSubs] = useState<Sub[]>(() => threeSubs(subPlan));
-  const [subsDirty, setSubsDirty] = useState(false);
+  // Kaydedilen ya da elle eski hâline dönen taslak bekletilmez.
+  useEffect(() => {
+    if (stored !== null && writeDraft(sheet) === writeDraft(kept.sheet)) writeStored(key, null);
+  }, [key, stored, sheet, kept]);
+
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("bench");
+  const [selected, setSelected] = useState<Spot | null>(null);
+  const [over, setOver] = useState<Spot | null>(null);
   const [atBench, setAtBench] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
-  const [selected, setSelected] = useState<Pick | null>(null);
-  const [over, setOver] = useState<number | null>(null);
+  const [dial, setDial] = useState<TacticDial | null>(null);
+  /** Bu ziyarette bir şey değişti; değişmediyse taslak önceki ziyaretten kalmadır. */
+  const [touched, setTouched] = useState(false);
+  const [undo, setUndo] = useState<{ note: string; stored: string | null } | null>(null);
   const [pending, startTransition] = useTransition();
   const toast = useToast();
   const field = useRef<HTMLElement>(null);
   const panel = useRef<HTMLElement>(null);
+  /** Bakıp vazgeçilen dizilişin on biri: dönünce herkes bırakıldığı yerde. */
+  const arranged = useRef(new Map<Formation, string[]>());
 
+  const { formation, dials } = sheet;
   const slots = FORMATIONS[formation];
-  const starters = useMemo(() => {
-    const byId = new Map(squad.map((p) => [idOf(p), p]));
-    return xi.map((id) => (id ? (byId.get(id) ?? null) : null));
-  }, [squad, xi]);
+  const starting = new Set(view.starters.map((p) => p.id));
+  const benched = new Set(view.bench.map((p) => p.id));
+  const role = typeof selected === "number" ? slots[selected].r : null;
+  const order = role ? byRating(role) : () => 0;
+  const home = squad.filter((p) => isAvailable(p, now) && !starting.has(p.id) && !benched.has(p.id));
+  const absent = squad.filter((p) => !isAvailable(p, now));
+  /** Yeri kendisinin ama bugün oynayamayan oyuncular. */
+  const covered = sheet.lineup.xi.flatMap((id, i) => {
+    const owner = absent.find((p) => p.id === id);
+    return owner ? [{ slot: i, owner, standIn: view.slots[i] }] : [];
+  });
+  const power = powerOf(view, sheet);
+  const outOfPlace = view.slots.filter((p, i) => p && slotFit(p, slots[i].r) < 2).length;
+  const style = styleOf(sheet);
 
-  // Yeri seçilen biri varsa oraya en uygun yedekler üste gelir.
-  const slotRole = selected?.type === "pitch" ? slots[selected.slot].r : null;
-  const bench = useMemo(() => {
-    const inXi = new Set(xi);
-    const order = (p: Player) => {
-      const i = savedBench.indexOf(idOf(p));
-      return i === -1 ? Infinity : i;
-    };
-    return squad
-      .filter((p) => p.status !== "injured" && p.status !== "suspended" && !inXi.has(idOf(p)))
-      .sort((a, b) => {
-        const [x, y] = [order(a), order(b)];
-        return x === y ? b.ovr - a.ovr : x - y;
-      });
-  }, [squad, xi, savedBench]);
-
-  const power = useMemo(() => powerOf(starters, dials, formation), [starters, dials, formation]);
-  const [touched, setTouched] = useState<TacticKey | null>(null);
-  const touchedDial = TACTIC_DIALS.find((d) => d.key === touched);
-  const benchView = slotRole ? [...bench].sort((a, b) => ratingAt(b, slotRole) - ratingAt(a, slotRole)) : bench;
-  const outOfPlace = starters.filter((p, i) => p && slotScore(p, slots[i].r) < 2).length;
-
-  const changeFormation = (next: Formation) => {
-    if (next === formation) return;
-    setFormation(next);
-    setXi(idsOf(assignStarters(squad, next)));
+  /** `note` geri alınabilen toplu değişikliktir; elle yapılan tek adım not bırakmaz. */
+  const change = (next: Draft, note?: string) => {
+    setUndo(note ? { note, stored } : null);
     setSelected(null);
-    setDirty(true);
+    setTouched(true);
+    writeStored(key, writeDraft(next));
+  };
+  const turnTo = (next: Formation, from: Draft): Draft => {
+    if (next === formation) return from;
+    arranged.current.set(formation, sheet.lineup.xi);
+    const before = arranged.current.get(next);
+    const turned = reseat(from, squad, next);
+    const sameMen = before && [...before].sort().join() === [...sheet.lineup.xi].sort().join();
+    return sameMen ? { ...turned, lineup: { ...turned.lineup, xi: before } } : turned;
+  };
+  const bestEleven = () => {
+    const { xi } = autoLineup(squad, formation, now);
+    if (xi.join() === sheet.lineup.xi.join()) toast({ icon: <Check size={18} />, title: "En İyi On Bir Zaten Sahada" });
+    else change({ ...sheet, lineup: { ...sheet.lineup, xi } }, "En iyi on bir dizildi.");
   };
 
-  /** Tıklama ile sürükleme aynı yere varır: `from`, `slot`a yerleşir. */
-  const place = (from: Pick, slot: number) => {
-    setSelected(null);
-    if (from.type === "pitch" && from.slot === slot) return;
-    setXi((prev) => {
-      const next = [...prev];
-      if (from.type === "bench") next[slot] = from.id;
-      else [next[from.slot], next[slot]] = [next[slot], next[from.slot]];
-      return next;
-    });
-    setDirty(true);
+  const listOf = (spot: Spot) => (typeof spot === "number" ? "pitch" : benched.has(spot) ? "bench" : "home");
+  /** Aynı listedeki iki yedeğin yer değiştirmesi bir şey değiştirmez. */
+  const canSwap = (a: Spot, b: Spot) => a !== b && (typeof b === "number" || listOf(a) !== listOf(b));
+  const exchange = (a: Spot, b: Spot) => {
+    change(swap(sheet, view, a, b));
+    // Telefonda yedekler sahanın altında: sonucu görmesi için geri çık.
+    if (typeof a === "number" && (field.current?.getBoundingClientRect().bottom ?? 0) < 200) field.current?.scrollIntoView();
   };
-
-  const onPitchClick = (slot: number) => {
-    if (selected) place(selected, slot);
-    else {
-      setSelected({ type: "pitch", slot });
+  const tap = (spot: Spot) => {
+    if (selected !== null && canSwap(selected, spot)) return exchange(selected, spot);
+    setSelected(selected === spot ? null : spot);
+    if (typeof spot === "number") {
       setAtBench(false);
       setTab("bench"); // Yerine geçecek olan orada.
     }
   };
-  const onBenchClick = (id: string) => {
-    if (selected?.type === "pitch") {
-      place({ type: "bench", id }, selected.slot);
-      // Telefonda yedekler sahanın altında: sonucu görmesi için geri çık.
-      if ((field.current?.getBoundingClientRect().bottom ?? 0) < 200) field.current?.scrollIntoView();
-    } else setSelected(selected?.type === "bench" && selected.id === id ? null : { type: "bench", id });
-  };
-
-  const dragProps = (from: Pick) => ({
-    draggable: true,
+  /** Dokunmak ile sürüklemek aynı yere varır; saha ve listeler aynı kuralla çalışır. */
+  const spotProps = (spot: Spot, filled = true) => ({
+    onClick: () => tap(spot),
+    draggable: filled,
+    "data-over": over === spot || undefined,
     onDragStart: (e: DragEvent) => {
       e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", JSON.stringify(from));
-      setSelected(from);
+      e.dataTransfer.setData("text/plain", String(spot));
+      setSelected(spot);
     },
     onDragEnd: () => {
       setSelected(null);
       setOver(null);
     },
+    onDragOver: (e: DragEvent) => {
+      if (selected === null || !canSwap(selected, spot)) return;
+      e.preventDefault();
+      if (over !== spot) setOver(spot);
+    },
+    onDragLeave: () => setOver((v) => (v === spot ? null : v)),
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      setOver(null);
+      if (selected !== null && canSwap(selected, spot)) exchange(selected, spot);
+    },
   });
 
-  const load = (i: number) => {
-    setPreset(i);
-    setPresetsOpen(false);
-    // Boş yuva seçmek, taktiği oraya kaydetmeye hazırlanmaktır.
-    if (!presetState[i]) setDirty(true);
-    if (!presetState[i]) return;
+  const save = () =>
     startTransition(async () => {
-      const res = await loadTacticPreset(i);
+      const { lineup, plan } = complete;
+      const res = await saveTactic({ formation, dials, xi: lineup.xi, bench: lineup.bench, plan }).catch(unanswered);
       if (!res.ok) {
-        toast({ icon: <CircleAlert size={18} />, title: "Taktik Yüklenemedi", body: res.error, accent: "var(--danger)" });
+        toast({ icon: <CircleAlert size={18} />, title: "Kaydedilemedi", body: res.error, accent: "var(--danger)" });
         return;
       }
-      const p = res.preset;
-      changeFormation(p.formation);
-      setDials(Object.fromEntries(TACTIC_KEYS.map((k) => [k, p[k] ?? 2])) as Record<TacticKey, number>);
-      toast({ icon: <RotateCw size={18} />, title: `${PRESETS[i]} Taktiği Yüklendi`, body: p.formation, accent: "var(--cyan)" });
+      setUndo(null);
+      toast({ icon: <Check size={18} />, title: "Taktik Kaydedildi", body: "Sıradaki maçta uygulanır.", accent: "var(--emerald)" });
     });
-  };
-
-  /** Tek kayıt: dizilen on bir, oyun planı ve maç içi değişiklikler. */
-  const save = () => {
-    startTransition(async () => {
-      const plan = filledSubs(subs);
-      const res = await saveTacticPreset({ slot: preset, formation, ...dials });
-      const lineup = await saveLineup({
-        xi: xi.map((id) => id ?? ""),
-        bench: bench.map(idOf).slice(0, 9),
-      });
-      const sub = subsDirty ? await saveSubPlan({ subs: plan }) : { ok: true as const };
-      if (res.ok) {
-        setPresetState((prev) => prev.map((p, i) => (i === preset ? { formation, ...dials } : p)));
-      }
-      const failed = [res, lineup, sub].find((r) => !r.ok);
-      if (failed && !failed.ok) {
-        toast({ icon: <CircleAlert size={18} />, title: "Kaydedilemedi", body: failed.error, accent: "var(--danger)" });
-        return;
-      }
-      setDirty(false);
-      setSubsDirty(false);
-      toast({
-        icon: <Check size={18} />,
-        title: "Taktik Kaydedildi",
-        body: `Sıradaki maçta uygulanır${plan.length ? `, ${plan.length} değişiklik planlı` : ""}.`,
-        accent: "var(--emerald)",
-      });
-    });
-  };
-
-  const unsaved = dirty || subsDirty;
-  const picked = selected?.type === "bench" ? squad.find((p) => idOf(p) === selected.id) : null;
-
-  const style = TACTIC_STYLES.find(
-    (st) => formation === st.formation && TACTIC_KEYS.every((k) => dials[k] === st.dials[k]),
+  const saveButton = (
+    <button type="button" className="btn btn-primary" disabled={pending} onClick={save}>
+      {pending ? "Kaydediliyor…" : "Taktiği Kaydet"}
+    </button>
   );
+
+  const rows = (men: TacticPlayer[]) => (
+    <ul className={s.benchList}>
+      {[...men].sort(order).map((p) => (
+        <li key={p.id}>
+          <button
+            type="button"
+            className={s.benchRow}
+            aria-pressed={selected === p.id}
+            data-unfit={(role && slotFit(p, role) === 0) || undefined}
+            {...spotProps(p.id)}
+          >
+            <PlayerLine player={p} club={club} note={p.fitness < 75 ? `Yorgun, kondisyonu ${p.fitness}` : roleNames(p.role, p.secondaryRoles)} />
+            {/* Bir yer seçiliyken: genel gücü değil, orada kaç ettiği. */}
+            <strong>{role ? ratingAt(p, role) : p.overall}</strong>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+
+  const picked = typeof selected === "number" ? view.slots[selected] : squad.find((p) => p.id === selected);
+  const docked = selected !== null || undo !== null || dirty;
 
   return (
     <div className="page">
@@ -221,102 +215,107 @@ export default function TacticUi({ club, squad, initial, presets, subPlan, saved
         right={
           <>
             <button type="button" className="btn btn-ghost" aria-haspopup="dialog" onClick={() => setPresetsOpen(true)}>
-              Kayıt {PRESETS[preset]} <ChevronDown size={16} strokeWidth={1.8} aria-hidden />
+              Kayıtlar
             </button>
-            <button type="button" className={`btn btn-primary ${s.save}`} disabled={pending || !unsaved} onClick={save}>
-              {pending ? "Kaydediliyor…" : unsaved ? "Taktiği Kaydet" : "Kaydedildi"}
-            </button>
+            {dirty ? (
+              <span className={s.headSave}>{saveButton}</span>
+            ) : (
+              <span className={s.state}>{saved.lineup.xi.some(Boolean) ? "Kaydedildi" : "Otomatik Diziliyor"}</span>
+            )}
           </>
         }
       />
 
-      <div className={s.layout}>
+      <div className={s.layout} data-docked={docked || undefined}>
         <section ref={field} className={s.field} aria-label="Saha">
           <div className={s.shape} role="group" aria-label="Diziliş">
             {FORMATION_KEYS.map((f) => (
-              <button key={f} type="button" aria-pressed={formation === f} onClick={() => changeFormation(f)}>
+              <button key={f} type="button" aria-pressed={formation === f} onClick={() => f !== formation && change(turnTo(f, sheet))}>
                 {f}
               </button>
             ))}
           </div>
           <div className={s.pitch}>
-            <div className={`tactic-turf ${s.turf}`}>
+            <div className="tactic-turf">
               <PitchLines />
               {slots.map((slot, i) => {
-                const player = starters[i];
+                const p = view.slots[i];
+                const owner = covered.find((c) => c.slot === i)?.owner;
                 return (
                   <button
                     key={i}
                     type="button"
                     className={`tactic-slot ${s.slot}`}
-                    data-on={(selected?.type === "pitch" && selected.slot === i) || undefined}
-                    data-over={over === i || undefined}
-                    data-target={(selected && !(selected.type === "pitch" && selected.slot === i)) || undefined}
-                    data-fit={player ? slotScore(player, slot.r) : undefined}
-                    aria-label={`${roleName(slot.r)}: ${player ? `${player.n}, ${player.ovr}` : "boş"}`}
+                    data-on={selected === i || undefined}
+                    data-fit={p ? slotFit(p, slot.r) : undefined}
+                    data-tired={(p && freshness(p.fitness) < 1 && ratingAt(p, slot.r) < p.overall) || undefined}
+                    aria-label={`${roleName(slot.r)}: ${p ? `${p.name}, ${ratingAt(p, slot.r)}, kondisyonu ${p.fitness}` : "boş"}${owner ? `. ${owner.name} ${absence(owner)}` : ""}`}
                     style={{ ["--x" as string]: slot.x, ["--y" as string]: slot.y, ["--i" as string]: i }}
-                    onClick={() => onPitchClick(i)}
-                    {...(player ? dragProps({ type: "pitch", slot: i }) : {})}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      if (over !== i) setOver(i);
-                    }}
-                    onDragLeave={() => setOver((v) => (v === i ? null : v))}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setOver(null);
-                      if (selected) place(selected, i);
-                    }}
+                    {...spotProps(i, p !== null)}
                   >
-                    <PitchPlayer player={player} role={slot.r} club={club} />
+                    <PitchPlayer player={p} role={slot.r} club={club} />
                   </button>
                 );
               })}
             </div>
           </div>
           <Power power={power} outOfPlace={outOfPlace} />
+          {covered.length > 0 && (
+            <ul className={s.covered}>
+              {covered.map(({ slot, owner, standIn }) => (
+                <li key={slot}>
+                  {owner.name} {absence(owner)}. {standIn ? `Yerine ${standIn.name} oynar.` : "Yerine oynayacak kimse yok."}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section ref={panel} className={`glass ${s.panel}`} aria-label="Hazırlık">
           <div className={s.tabs} role="tablist" aria-label="Hazırlık">
-            {TABS.map(({ key, label }) => (
-              <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
+            {TABS.map(({ key: k, label }) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
                 {label}
               </button>
             ))}
           </div>
 
           <div className={s.body} role="tabpanel">
-            {tab === "bench" &&
-              (bench.length === 0 ? (
-                <p className={s.none}>Oynayabilecek herkes sahada.</p>
-              ) : (
-                <ul className={s.benchList}>
-                  {benchView.map((p) => {
-                    const id = idOf(p);
-                    return (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          className={s.benchRow}
-                          aria-pressed={selected?.type === "bench" && selected.id === id}
-                          data-unfit={(slotRole && slotScore(p, slotRole) === 0) || undefined}
-                          onClick={() => onBenchClick(id)}
-                          {...dragProps({ type: "bench", id })}
-                        >
-                          <Shirt club={club} number={p.num} size={38} keeper={p.pos === "GK"} />
-                          <span>
-                            <b>{p.n}</b>
-                            <small>{(p.fit ?? 100) < 75 ? `Yorgun, kondisyonu ${p.fit}` : roleNames(p.role, p.secondaryRoles)}</small>
-                          </span>
-                          {/* Bir yer seçiliyken: genel gücü değil, orada kaç ettiği. */}
-                          <strong>{slotRole ? ratingAt(p, slotRole) : p.ovr}</strong>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ))}
+            {tab === "bench" && (
+              <>
+                <button type="button" className="btn btn-ghost" onClick={bestEleven}>En İyi On Biri Diz</button>
+                <Group
+                  title="Maç Kadrosu"
+                  action={
+                    sheet.lineup.benchPicked && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        aria-label="Maç kadrosunu otomatik seç"
+                        onClick={() => change({ ...sheet, lineup: { ...sheet.lineup, bench: [], benchPicked: false } })}
+                      >
+                        Otomatik Seç
+                      </button>
+                    )
+                  }
+                >
+                  {!view.bench.some((p) => p.position === "GK") && <p className={s.hint}>Yedek kaleci yok.</p>}
+                  {rows(view.bench)}
+                </Group>
+                {home.length > 0 && <Group title="Evde Kalanlar">{rows(home)}</Group>}
+                {absent.length > 0 && (
+                  <Group title="Oynayamayanlar">
+                    <ul className={s.benchList}>
+                      {absent.map((p) => (
+                        <li key={p.id} className={s.benchRow}>
+                          <PlayerLine player={p} club={club} note={upper(absence(p))} />
+                        </li>
+                      ))}
+                    </ul>
+                  </Group>
+                )}
+              </>
+            )}
 
             {tab === "dials" && (
               <div className={s.dials}>
@@ -329,10 +328,7 @@ export default function TacticUi({ club, squad, initial, presets, subPlan, saved
                     value={style?.id ?? ""}
                     onChange={(e) => {
                       const st = TACTIC_STYLES.find((x) => x.id === e.target.value);
-                      if (!st) return;
-                      changeFormation(st.formation as Formation);
-                      setDials({ ...st.dials });
-                      setDirty(true);
+                      if (st) change(turnTo(st.formation as Formation, { ...sheet, dials: { ...st.dials } }), `${st.label} kuruldu.`);
                     }}
                   >
                     {!style && <option value="">Kendi Planın</option>}
@@ -347,15 +343,14 @@ export default function TacticUi({ club, squad, initial, presets, subPlan, saved
                     dial={d}
                     value={dials[d.key]}
                     onChange={(n) => {
-                      setDials((prev) => ({ ...prev, [d.key]: n }));
-                      setTouched(d.key);
-                      setDirty(true);
+                      setDial(d);
+                      change({ ...sheet, dials: { ...dials, [d.key]: n } });
                     }}
                   />
                 ))}
                 <p className={s.effect} aria-live="polite">
-                  {touchedDial ? (
-                    <><b>{touchedDial.label}</b> arttıkça {lower(touchedDial.gain)}. Bedeli: {lower(touchedDial.cost)}.</>
+                  {dial ? (
+                    <><b>{dial.label}</b> arttıkça {lower(dial.gain)}. Bedeli: {lower(dial.cost)}.</>
                   ) : (
                     style?.blurb ?? `Yorgunluk +${Math.round(power.fatigue)}, kart riski ×${power.cardRisk.toFixed(2).replace(".", ",")}.`
                   )}
@@ -364,63 +359,97 @@ export default function TacticUi({ club, squad, initial, presets, subPlan, saved
             )}
 
             {tab === "subs" && (
-              <SubPlan
-                squad={squad}
-                starterIds={xi}
-                subs={subs}
-                onChange={(next) => {
-                  setSubs(next);
-                  setSubsDirty(true);
-                }}
-              />
+              <SubPlan sheet={sheet} view={view} squad={squad} onChange={(plan) => change({ ...sheet, plan })} />
             )}
           </div>
         </section>
       </div>
 
       {presetsOpen && (
-        <Dialog
-          title="Kayıtlı Taktikler"
-          sub="Dolu kaydı açınca dizilişi ve planı gelir. Kaydettiğinde seçili kaydın üstüne yazılır."
+        <Presets
+          presets={presets}
+          sheet={sheet}
+          onOpen={(preset, name) => {
+            setPresetsOpen(false);
+            change(openPreset(sheet, squad, preset), `${name} açıldı.`);
+          }}
           onClose={() => setPresetsOpen(false)}
-        >
-          <ul className={s.presets}>
-            {PRESETS.map((l, i) => (
-              <li key={l}>
-                <button type="button" aria-pressed={preset === i} onClick={() => load(i)}>
-                  <b>{l}</b>
-                  <span>{presetState[i]?.formation ?? "Boş"}</span>
-                  {preset === i && <Check size={18} strokeWidth={2} aria-label="Seçili" />}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Dialog>
+        />
       )}
 
-      {selected && (
+      {selected !== null ? (
         <div className={s.dock} role="status">
           <span>
-            {selected.type === "pitch" ? (
-              <><b>{starters[selected.slot]?.n ?? roleName(slots[selected.slot].r)}</b> yerine kim geçsin?</>
-            ) : (
-              <><b>{picked?.n}</b> kimin yerine girsin?</>
-            )}
+            {typeof selected === "string"
+              ? `${picked?.name} kimin yerine girsin?`
+              : picked && role
+                ? `${valueLine(picked, role)}, kondisyonu ${picked.fitness}. Yerine kim geçsin?`
+                : `${roleName(slots[selected].r)} boş. Oraya kim geçsin?`}
           </span>
-          {selected.type === "pitch" && !atBench && (
-            <button type="button" className={`btn btn-sm ${s.toBench}`} onClick={() => {
+          {typeof selected === "number" && !atBench && (
+            <button
+              type="button"
+              className={`btn ${s.toBench}`}
+              onClick={() => {
                 setAtBench(true);
                 panel.current?.scrollIntoView();
-              }}>Yedekler</button>
+              }}
+            >
+              Yedekler
+            </button>
           )}
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSelected(null)}>Vazgeç</button>
+          <button type="button" className="btn btn-ghost" onClick={() => setSelected(null)}>Vazgeç</button>
         </div>
+      ) : (
+        docked && (
+          <div className={s.dock} role="status" data-save={(!undo && touched) || undefined}>
+            <span>{undo ? undo.note : touched ? "Değişiklikler kaydedilmedi." : "Kaydedilmemiş değişikliklerin duruyor."}</span>
+            {(undo || !touched) && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={pending}
+                onClick={() => {
+                  writeStored(key, undo ? undo.stored : null);
+                  setUndo(null);
+                }}
+              >
+                {undo ? "Geri Al" : "Vazgeç"}
+              </button>
+            )}
+            {dirty && <span className={s.dockSave}>{saveButton}</span>}
+          </div>
+        )
       )}
     </div>
   );
 }
 
-function PitchPlayer({ player, role, club }: { player: Player | null; role: string; club: KitClub }) {
+function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={s.group} aria-label={title}>
+      <header>
+        <h3>{title}</h3>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function PlayerLine({ player, club, note }: { player: TacticPlayer; club: KitClub; note: string }) {
+  return (
+    <>
+      <Shirt club={club} number={player.jerseyNumber ?? undefined} size={38} keeper={player.position === "GK"} />
+      <span>
+        <b>{player.name}</b>
+        <small>{note}</small>
+      </span>
+    </>
+  );
+}
+
+function PitchPlayer({ player, role, club }: { player: TacticPlayer | null; role: string; club: KitClub }) {
   if (!player) {
     return (
       <>
@@ -429,16 +458,14 @@ function PitchPlayer({ player, role, club }: { player: Player | null; role: stri
       </>
     );
   }
-  const out = player.status === "injured" || player.status === "suspended";
   return (
     <>
       <span className={s.kit}>
-        <Shirt club={club} number={player.num} size={56} keeper={role === "GK"} className={s.shirt} />
-        {out && <span className={s.out} title="Sakat ya da cezalı"><Bandage size={12} aria-hidden /></span>}
+        <Shirt club={club} number={player.jerseyNumber ?? undefined} size={56} keeper={role === "GK"} className={s.shirt} />
       </span>
-      <span className={s.plate} title={player.n}>
-        <strong><PitchName name={player.n} /></strong>
-        <small>{slotScore(player, role) < 2 ? ratingAt(player, role) : player.ovr}</small>
+      <span className={s.plate} title={player.name}>
+        <strong><PitchName name={player.name} /></strong>
+        <small>{ratingAt(player, role)}</small>
       </span>
     </>
   );
@@ -509,12 +536,10 @@ function DialControl({ dial, value, onChange }: { dial: TacticDial; value: numbe
  * Bu on bir, bu ayarlarla her bölgede kaç eder? Yaklaşık değil, maç motorunun
  * kendi modeli (lib/engine/power.ts). Ev avantajı sıfır: kurulumun kendi gücü.
  */
-function powerOf(starters: Array<Player | null>, dials: Record<TacticKey, number>, formation: Formation) {
-  const eleven: PowerPlayer[] = starters.flatMap((p, i) => {
-    if (!p) return [];
+function powerOf(view: View, { formation, dials }: Draft) {
+  const eleven = view.slots.flatMap((p, i) => {
     const role = FORMATIONS[formation][i].r;
-    const r = rated(p);
-    return [{ ...r, role, familiarity: familiarity(r, role), morale: p.mor ?? 3 }];
+    return p ? [{ ...p, role, familiarity: familiarity(p, role) }] : [];
   });
   return teamPower(eleven, { formation, ...dials }, 0);
 }

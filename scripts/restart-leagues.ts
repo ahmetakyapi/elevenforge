@@ -52,10 +52,10 @@ import "./load-env";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../lib/db";
 import { seasonBudgetCents } from "../lib/economy";
-import { resetClubBalance } from "../lib/money";
+import { resetClubBalances } from "../lib/money";
 import { packPlayerRows, tierFor } from "../lib/league-setup";
-import { matchKickoff } from "../lib/match-time";
-import { roundRobin } from "../lib/jobs/season";
+import { seasonFixtures } from "../lib/calendar";
+import { goalFor } from "../lib/season-rules";
 import { generateCupBracket } from "../lib/jobs/cup";
 import { runTransferBots } from "../lib/jobs/transfer-bots";
 import { SQUAD_PACKS, SQUAD_PACKS_D2 } from "../lib/squad-packs";
@@ -172,15 +172,14 @@ async function main() {
         // across seasons that are about to stop having happened, and it is
         // what the opening budget is derived from — carrying it would hand a
         // club money for a history the league no longer has.
-        const prestige = tierFor(
-          division === 1 ? i : 0,
-          division,
-        ).prestige;
+        const { prestige } = tierFor(i, division);
         // The balance goes through lib/money.ts like every other money write,
         // so the opening budget lands in the ledger and the Finans page has a
         // starting point rather than a balance that appeared from nowhere.
         // The league's ledger was cleared above, so this is its first row.
-        await resetClubBalance(club.id, seasonBudgetCents(prestige));
+        await resetClubBalances(db, L.id, [
+          { clubId: club.id, opensAtCents: seasonBudgetCents(prestige, division) },
+        ]);
         await db
           .update(clubs)
           .set({
@@ -193,7 +192,10 @@ async function main() {
             seasonGoalsAgainst: 0,
             morale: 4,
             boardConfidence: 60,
-            boardSeasonGoal: "midtable",
+            boardSeasonGoal: goalFor(
+              { prestige, division },
+              inDivision.map((_, j) => tierFor(j, division).prestige),
+            ),
             staffJson: null,
             activeSponsorJson: null,
             lastEconomyRunAt: null,
@@ -214,30 +216,13 @@ async function main() {
     }
 
     // ── Fixtures: a fresh calendar from today ─────────────────────────
-    const now = new Date();
-    const fixtureRows: Array<typeof fixtures.$inferInsert> = [];
-    for (const division of [1, 2] as const) {
-      const ids = clubRows
-        .filter((c) => c.division === division)
-        .map((c) => c.id);
-      if (ids.length < 2) continue;
-      const rounds = roundRobin(ids);
-      for (let round = 0; round < rounds.length; round++) {
-        const scheduled = matchKickoff(now, round + 1, L.matchTime, L.timeZone);
-        for (const m of rounds[round]) {
-          fixtureRows.push({
-            leagueId: L.id,
-            seasonNumber: 1,
-            weekNumber: round + 1,
-            division,
-            homeClubId: m.home,
-            awayClubId: m.away,
-            scheduledAt: scheduled,
-            status: "scheduled",
-          });
-        }
-      }
-    }
+    const fixtureRows = seasonFixtures({
+      league: L,
+      seasonNumber: 1,
+      clubs: clubRows,
+      from: new Date(),
+      firstDay: 1,
+    });
     if (fixtureRows.length > 0) await db.insert(fixtures).values(fixtureRows);
 
     await db
@@ -297,7 +282,7 @@ async function main() {
         .from(players)
         .where(eq(players.clubId, c.id));
       if (Number(n.n) < 14) thin.push(`${c.name}(${n.n})`);
-      if (Number(c.balanceCents) !== seasonBudgetCents(c.prestige)) {
+      if (Number(c.balanceCents) !== seasonBudgetCents(c.prestige, c.division)) {
         thin.push(`${c.name}(bütçe)`);
       }
     }

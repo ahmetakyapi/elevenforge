@@ -13,3 +13,9 @@ git config user.email "ahmetakyapii@gmail.com"
 ```
 
 Bu kural sahibinin tüm repolarında geçerli (9 Ekim 2026).
+
+## Kaldığın Yer
+
+Oturuma `docs/ROUTEMAP.md` okuyarak başla: durum, sahibinin tasarım kuralları,
+sıradaki işler ve öncelikleri orada. Bitirdiğin işi orada işaretle, yeni
+bulduğunu oraya ekle. Ayrıntılı bulgular `docs/denetim/` altında.

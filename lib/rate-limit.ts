@@ -8,9 +8,14 @@
  * database level instead; see lib/money.ts and the conditional UPDATEs in the
  * action files.
  */
+import { durationTr } from "@/lib/time-words";
+
 type Hit = { count: number; resetAt: number };
 
-const buckets = new Map<string, Hit>();
+// Sunucu eylemleri ile /api uçları ayrı paketlenir; modülde dursa aynı kişi
+// her kapıda baştan sayılırdı.
+const shared = globalThis as typeof globalThis & { __efRateLimits?: Map<string, Hit> };
+const buckets = (shared.__efRateLimits ??= new Map<string, Hit>());
 
 /** Drop expired buckets so a long-lived instance doesn't grow unbounded. */
 function sweep(now: number): void {
@@ -38,6 +43,24 @@ export function rateLimit(
   hit.count++;
   return { ok: true, retryAfterMs: 0 };
 }
+
+/** Sayılmaması gereken denemeyi geri verir (doğru şifre gibi). */
+export function refund(key: string): void {
+  const hit = buckets.get(key);
+  if (hit && hit.count > 0) hit.count--;
+}
+
+/** "40 saniye", "12 dakika". Yukarı yuvarlanır: söylenen süre dolunca kapı açıktır. */
+export function waitText(ms: number): string {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  return seconds < 60 ? `${seconds} saniye` : durationTr(Math.ceil(seconds / 60) * 60);
+}
+
+/** Sınıra takılan denemenin yanıtı; ne kadar bekleneceğini söyler. */
+export const tooMany = (retryAfterMs: number) => ({
+  ok: false as const,
+  error: `Çok fazla deneme oldu. ${waitText(retryAfterMs)} sonra yeniden dene.`,
+});
 
 /** Client IP from the proxy headers Vercel sets, for unauthenticated routes. */
 export function clientIpFrom(headers: Headers): string {

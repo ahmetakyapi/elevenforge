@@ -255,7 +255,7 @@ html.theme-switching::view-transition-new(root) {
 .look { display: grid; gap: 14px; }
 .look-accents { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; }
 .look-accent {
-  height: 40px;
+  height: 44px;
   border-radius: 10px;
   border: 0;
   cursor: pointer;
@@ -268,7 +268,7 @@ html.theme-switching::view-transition-new(root) {
 .look-accent:active { scale: 0.92; }
 .look-accent[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 4px var(--sw); }
 .look-themes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-.look-themes .chip { justify-content: center; min-height: 40px; font-size: 13px; cursor: pointer; }
+.look-themes .chip { justify-content: center; min-height: 44px; font-size: 13px; cursor: pointer; }
 
 /* Alt bilgi */
 .page[aria-busy] { min-height: 100svh; }

@@ -9,7 +9,5 @@ export async function claimDailyReward() {
   if (!userId) return { ok: false as const, error: "Oturum yok." };
   const result = await claimLoginReward(userId);
   if (result.ok) revalidatePath("/dashboard");
-  return result.ok
-    ? { ok: true as const, granted: result.granted ?? 0 }
-    : { ok: false as const, error: result.error ?? "Hata." };
+  return result;
 }

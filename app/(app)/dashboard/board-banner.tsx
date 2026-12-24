@@ -2,13 +2,10 @@
 
 import { useState, type CSSProperties } from "react";
 import { Target } from "lucide-react";
-import type { BoardGoal } from "@/lib/jobs/board";
+import { goalTarget, type BoardGoal } from "@/lib/season-rules";
 import { Dialog } from "./dialog";
 import { TaskRow } from "./task-row";
 import s from "./decisions.module.css";
-
-/** lib/jobs/board.ts, sezon sonu değerlendirmesindeki başarı sınırları. */
-const TARGET_RANK: Record<BoardGoal, number> = { champion: 1, top4: 4, midtable: 10, survive: 13 };
 
 /**
  * Yönetim hedefi: ligin her sırası bir basamak, hedef bölge yeşil, sen beyaz.
@@ -28,7 +25,7 @@ export function BoardBanner({
   size: number;
 }) {
   const [open, setOpen] = useState(false);
-  const target = TARGET_RANK[goal];
+  const target = goalTarget(goal, size);
   const gap = rank - target;
   const [tone, word] =
     confidence >= 60

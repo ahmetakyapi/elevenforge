@@ -235,14 +235,21 @@ async function main() {
     .from(players)
     .where(eq(players.leagueId, created.leagueId));
   const orphans = allPlayers.filter((p) => p.clubId === null).length;
-  if (allPlayers.length !== EXPECTED_PLAYERS) {
+  const offered = new Set(
+    (await db.select().from(transferListings).where(eq(transferListings.leagueId, created.leagueId)))
+      .filter((l) => l.status === "active")
+      .map((l) => l.playerId),
+  );
+  const lost = allPlayers.filter((p) => p.clubId === null && !offered.has(p.id)).length;
+  // Pazar ilk günden dolu: kulüpsüzlerin hepsi ilandadır.
+  if (allPlayers.length - orphans !== EXPECTED_PLAYERS) {
     console.error(
-      `  ✗ expected ${EXPECTED_PLAYERS} players, got ${allPlayers.length}`,
+      `  ✗ expected ${EXPECTED_PLAYERS} squad players, got ${allPlayers.length - orphans}`,
     );
     bad++;
   }
-  if (orphans > 0) {
-    console.error(`  ✗ ${orphans} orphan players (clubId null)`);
+  if (lost > 0) {
+    console.error(`  ✗ ${lost} clubless players without a listing`);
     bad++;
   }
   console.log(`  ✓ ${allPlayers.length} players, ${orphans} orphans`);

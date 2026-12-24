@@ -1,82 +1,84 @@
 "use server";
 
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { clubs, feedEvents } from "@/lib/schema";
 import { debitClub } from "@/lib/money";
+import { clubs, feedEvents } from "@/lib/schema";
 import { requireLeagueContext } from "@/lib/session";
 import { parseStaffJson, staffById, type StaffRole } from "@/lib/staff";
+import { euroM } from "@/lib/utils";
 
-/**
- * Hire a staff member into the given role. Replaces any existing hire in
- * that slot. Charges hireCostCents up-front; weeklyWageCents is deducted
- * by the weekly economy job.
- */
+const ROLE_LABEL: Record<StaffRole, string> = {
+  headCoach: "başantrenör",
+  physio: "fizyoterapist",
+  scout: "baş kaşif",
+};
+
+class Refusal extends Error {}
+
+/** Görevleri yeniden yazar. Bu arada başka bir istek yazdıysa hiçbir şey değişmez. */
+async function assign(
+  exec: Pick<typeof db, "update">,
+  club: { id: string; staffJson: string | null },
+  role: StaffRole,
+  memberId: string | null,
+): Promise<boolean> {
+  const now = parseStaffJson(club.staffJson);
+  const slot = (r: StaffRole) => (now[r] ? { id: now[r].id } : null);
+  const next = { headCoach: slot("headCoach"), physio: slot("physio"), scout: slot("scout") };
+  next[role] = memberId ? { id: memberId } : null;
+  const written = await exec
+    .update(clubs)
+    .set({ staffJson: JSON.stringify(next) })
+    .where(
+      and(eq(clubs.id, club.id), sql`${clubs.staffJson} IS NOT DISTINCT FROM ${club.staffJson}`),
+    )
+    .returning();
+  return written.length > 0;
+}
+
+/** Görevdekinin yerine yenisini alır; bedeli bir kez, peşin ödenir. */
 export async function hireStaff(input: { staffId: string }) {
   const ctx = await requireLeagueContext();
   const member = staffById(input.staffId);
   if (!member) return { ok: false as const, error: "Personel bulunamadı." };
-  // Guarded debit rather than a check against the request-start snapshot:
-  // hiring into three different slots in parallel all passed the old check
-  // and all debited.
-  const paid = await debitClub(ctx.club.id, member.hireCostCents, undefined, {
-    kind: "staff",
-    note: member.name,
-  });
-  if (!paid) {
-    return {
-      ok: false as const,
-      error: `Bütçe yetersiz (€${(member.hireCostCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M gerek).`,
-    };
+  if (parseStaffJson(ctx.club.staffJson)[member.role]?.id === member.id) {
+    return { ok: false as const, error: `${member.name} zaten görevde.` };
   }
-  const current = parseStaffJson(ctx.club.staffJson);
-  const next = {
-    headCoach: current.headCoach
-      ? { id: current.headCoach.id }
-      : null,
-    physio: current.physio ? { id: current.physio.id } : null,
-    scout: current.scout ? { id: current.scout.id } : null,
-  };
-  next[member.role] = { id: member.id };
-
-  await db
-    .update(clubs)
-    .set({ staffJson: JSON.stringify(next) })
-    .where(eq(clubs.id, ctx.club.id));
-
-  await db.insert(feedEvents).values({
-    leagueId: ctx.league.id,
-    clubId: ctx.club.id,
-    eventType: "morale",
-    text: `${ctx.club.name} ${member.name}'i ${ROLE_LABEL[member.role]} olarak işe aldı.`,
-  });
-
+  try {
+    await db.transaction(async (tx) => {
+      const paid = await debitClub(ctx.club.id, member.hireCostCents, tx, {
+        kind: "staff",
+        note: member.name,
+      });
+      if (!paid) throw new Refusal(`Bütçe yetersiz (${euroM(member.hireCostCents)} gerek).`);
+      if (!(await assign(tx, ctx.club, member.role, member.id))) {
+        throw new Refusal("Ekibin az önce değişti. Sayfayı yenileyip tekrar dene.");
+      }
+      await tx.insert(feedEvents).values({
+        leagueId: ctx.league.id,
+        clubId: ctx.club.id,
+        eventType: "morale",
+        text: `${ctx.club.name} kulübünde yeni ${ROLE_LABEL[member.role]}: ${member.name}.`,
+      });
+    });
+  } catch (err) {
+    if (err instanceof Refusal) return { ok: false as const, error: err.message };
+    throw err;
+  }
   revalidatePath("/dashboard");
   return { ok: true as const };
 }
 
 export async function fireStaff(input: { role: StaffRole }) {
   const ctx = await requireLeagueContext();
-  const current = parseStaffJson(ctx.club.staffJson);
-  if (!current[input.role]) {
-    return { ok: false as const, error: "Bu slotta personel yok." };
+  if (!Object.hasOwn(ROLE_LABEL, input.role) || !parseStaffJson(ctx.club.staffJson)[input.role]) {
+    return { ok: false as const, error: "Bu görevde kimse yok." };
   }
-  const next = {
-    headCoach: input.role === "headCoach" ? null : current.headCoach ? { id: current.headCoach.id } : null,
-    physio: input.role === "physio" ? null : current.physio ? { id: current.physio.id } : null,
-    scout: input.role === "scout" ? null : current.scout ? { id: current.scout.id } : null,
-  };
-  await db
-    .update(clubs)
-    .set({ staffJson: JSON.stringify(next) })
-    .where(eq(clubs.id, ctx.club.id));
+  if (!(await assign(db, ctx.club, input.role, null))) {
+    return { ok: false as const, error: "Ekibin az önce değişti. Sayfayı yenileyip tekrar dene." };
+  }
   revalidatePath("/dashboard");
   return { ok: true as const };
 }
-
-const ROLE_LABEL: Record<StaffRole, string> = {
-  headCoach: "Başantrenör",
-  physio: "Fizyoterapist",
-  scout: "Baş Kaşif",
-};

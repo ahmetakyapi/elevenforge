@@ -11,6 +11,7 @@ import { TrophyArt } from "./trophy";
 import s from "./cup.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Kupa" };
 
 const ROUND_LABEL = ["Son 16", "Çeyrek Final", "Yarı Final", "Final"];
 const ROUND_TAB = ["Son 16", "Çeyrek", "Yarı Final", "Final"];

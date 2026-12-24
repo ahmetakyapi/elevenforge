@@ -46,14 +46,24 @@ export type NewspaperData = {
 export async function loadLatestNewspaper(
   ctx: LeagueContext,
 ): Promise<NewspaperData> {
-  const paper = (
-    await db
+  const [[paper], allClubs] = await Promise.all([
+    db
       .select()
       .from(newspapers)
       .where(eq(newspapers.leagueId, ctx.league.id))
       .orderBy(desc(newspapers.publishedAt))
-      .limit(1)
-  )[0];
+      .limit(1),
+    db
+      .select({
+        id: clubs.id,
+        name: clubs.name,
+        shortName: clubs.shortName,
+        color: clubs.color,
+        color2: clubs.color2,
+      })
+      .from(clubs)
+      .where(eq(clubs.leagueId, ctx.league.id)),
+  ]);
   if (!paper) return null;
 
   // Every column below is JSON-in-text written by a background job. A single
@@ -106,16 +116,7 @@ export async function loadLatestNewspaper(
   // A paper whose cover failed to parse has nothing to render.
   if (!coverRaw) return null;
 
-  const [home, away] = await Promise.all([
-    db.select().from(clubs).where(eq(clubs.id, coverRaw.heroHomeClubId)).limit(1),
-    db.select().from(clubs).where(eq(clubs.id, coverRaw.heroAwayClubId)).limit(1),
-  ]);
-
-  // Load all league clubs into a crest lookup so Crest renders correctly
-  const allClubs = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, ctx.league.id));
+  const nameOf = (id: string) => allClubs.find((c) => c.id === id)?.name ?? "";
   const crestLookup: CrestLookup = {};
   for (const c of allClubs) {
     crestLookup[c.id] = {
@@ -128,8 +129,8 @@ export async function loadLatestNewspaper(
   return {
     cover: {
       ...coverRaw,
-      heroHomeClubName: home[0]?.name ?? "",
-      heroAwayClubName: away[0]?.name ?? "",
+      heroHomeClubName: nameOf(coverRaw.heroHomeClubId),
+      heroAwayClubName: nameOf(coverRaw.heroAwayClubId),
     },
     totw,
     scorers,

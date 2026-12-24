@@ -8,6 +8,7 @@ import { TrophyArt } from "./trophy-art";
 import s from "./profile.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Profil" };
 
 /** Oyunun bugün verdiği dört kupa ve kazanma koşulu (lib/jobs/achievements, cup). */
 const SHELF: Array<[AchievementCode, string]> = [

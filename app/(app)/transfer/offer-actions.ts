@@ -1,151 +1,185 @@
 "use server";
 
 import { and, eq, inArray } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { answerNow } from "@/lib/ai/manager";
 import { db } from "@/lib/db";
-import {
-  clubs,
-  players,
-  transferListings,
-  transferOffers,
-} from "@/lib/schema";
+import { pushTransfer } from "@/lib/push-dispatch";
+import { clubs, players, transferListings, transferOffers } from "@/lib/schema";
 import { requireLeagueContext } from "@/lib/session";
-import { settleOffer } from "@/lib/transfer-settle";
-import { euroAmountSchema, uuidSchema, validate } from "@/lib/validation";
+import { settleOffer, type DealFailure } from "@/lib/transfer-deal";
 import {
-  transferWindow,
-  windowClosedError,
-} from "@/lib/transfer-window";
+  bandError,
+  MOST_OFFERS,
+  OFFER_TTL_MS,
+  offerBand,
+  saleRefusal,
+} from "@/lib/transfer-rules";
+import { transferWindow, windowClosedError } from "@/lib/transfer-window";
+import { euroM } from "@/lib/utils";
+import { euroAmountSchema, uuidSchema, validate, type ActionFailure } from "@/lib/validation";
 
-const OFFER_TTL_MS = 3 * 24 * 3600 * 1000;
-const MAX_PENDING_OFFERS = 5;
+const refuse = (error: string): ActionFailure => ({ ok: false, error });
 
 /**
- * Bid for a player who is NOT on the transfer list.
+ * Satışta olmayan bir oyuncu için kulübüne teklif götürür.
  *
- * This is the piece that makes a squad feel owned rather than shelved: you
- * approach the club that holds the player and they decide. Bot clubs answer
- * on the next AI tick (lib/ai/manager.ts); human clubs answer by hand.
- *
- * Money is NOT taken here — only when the offer is accepted. Escrowing on a
- * pending offer would let a rival freeze your budget for three days by
- * bidding on someone you would never sell.
+ * Bot kulüp hemen, insan kulüp kendi eliyle cevap verir. Para burada
+ * alınmaz, teklif kabul edilince alınır: bekleyen teklif parayı bağlasaydı bir
+ * rakip hiç satmayacağın oyuncu için kasanı üç gün kilitleyebilirdi.
  */
-export async function sendTransferOffer(input: {
-  playerId: string;
-  amountEur: number;
-}) {
+export async function sendTransferOffer(input: { playerId: string; amountEur: number }) {
   const ctx = await requireLeagueContext();
-  // Transfer window. Actions that ACQUIRE or LIST a player are gated; actions
-  // that unwind a commitment (withdrawing a listing, a bid or an offer) stay
-  // open, because trapping someone in a deal they no longer want is not what
-  // a closed window means.
-  {
-    const w = transferWindow(ctx.league);
-    if (!w.open) return windowClosedError(w) as { ok: false; error: string };
-  }
+  const market = transferWindow(ctx.league);
+  if (!market.open) return windowClosedError(market);
   const parsed = validate(
     z.object({ playerId: uuidSchema, amountEur: euroAmountSchema }),
     input,
   );
   if (!parsed.ok) return parsed;
 
-  const amountCents = Math.round(parsed.data.amountEur * 100);
-  if (amountCents <= 0) {
-    return { ok: false as const, error: "Teklif 0'dan büyük olmalı." };
-  }
-
-  const [p] = await db
-    .select()
+  const [target] = await db
+    .select({ player: players, holder: clubs, auction: transferListings.bidsCloseAt, listed: transferListings.id })
     .from(players)
-    .where(eq(players.id, parsed.data.playerId))
-    .limit(1);
-  if (!p) return { ok: false as const, error: "Oyuncu bulunamadı." };
-  if (p.leagueId !== ctx.league.id) {
-    return { ok: false as const, error: "Bu oyuncu ligimizde değil." };
-  }
-  if (!p.clubId) {
-    return {
-      ok: false as const,
-      error: "Bu oyuncu serbest. Serbest Oyuncular sayfasından imzalayabilirsin.",
-    };
-  }
-  if (p.clubId === ctx.club.id) {
-    return { ok: false as const, error: "Kendi oyuncun için teklif veremezsin." };
-  }
-
-  // On the market already: the price is on the tag, there is nothing to ask.
-  const [listing] = await db
-    .select({ auction: transferListings.bidsCloseAt })
-    .from(transferListings)
-    .where(
-      and(
-        eq(transferListings.playerId, p.id),
-        eq(transferListings.status, "active"),
-      ),
+    .leftJoin(clubs, eq(clubs.id, players.clubId))
+    .leftJoin(
+      transferListings,
+      and(eq(transferListings.playerId, players.id), eq(transferListings.status, "active")),
     )
+    .where(and(eq(players.id, parsed.data.playerId), eq(players.leagueId, ctx.league.id)))
     .limit(1);
-  if (listing) {
-    return {
-      ok: false as const,
-      error: listing.auction
+  if (!target) return refuse("Bu oyuncu ligimizde değil.");
+  const { player, holder } = target;
+  if (!holder) {
+    return refuse("Bu oyuncu serbest. Serbest Oyuncular sayfasından imzalayabilirsin.");
+  }
+  if (holder.id === ctx.club.id) return refuse("Kendi oyuncun için teklif veremezsin.");
+  // Satıştaysa fiyatı üstünde yazar, sorulacak bir şey yoktur.
+  if (target.listed) {
+    return refuse(
+      target.auction
         ? "Bu oyuncu açık artırmada. Transfer sayfasından teklif ver."
         : "Bu oyuncu satışta. Transfer sayfasından satın alabilirsin.",
-    };
+    );
   }
 
-  // A lowball wastes everyone's time; the receiving club would auto-reject.
-  const floor = Math.round(Number(p.marketValueCents) * 0.5);
-  if (amountCents < floor) {
-    return {
-      ok: false as const,
-      error: `Teklif en az €${(floor / 100 / 1_000_000).toFixed(1).replace(".", ",")}M olmalı.`,
-    };
+  const amountCents = Math.round(parsed.data.amountEur * 100);
+  const allowed = offerBand(Number(player.marketValueCents), holder.ownerUserId !== null);
+  if (amountCents < allowed.min || amountCents > allowed.max) {
+    return refuse(bandError(allowed, "Teklif"));
   }
+  // Ödeme günü yeniden bakılır; burada yalnız boş yere beklemeyi önler.
+  if (ctx.club.balanceCents < amountCents) return refuse("Bütçen bu teklifi karşılamıyor.");
 
-  // Must be able to pay if it is accepted — checked again at acceptance.
-  if (ctx.club.balanceCents < amountCents) {
-    return { ok: false as const, error: "Bütçen bu teklifi karşılamıyor." };
-  }
-
-  const pending = await db
+  const waiting = await db
     .select({ id: transferOffers.id })
     .from(transferOffers)
-    .where(
-      and(
-        eq(transferOffers.fromClubId, ctx.club.id),
-        eq(transferOffers.status, "pending"),
-      ),
-    );
-  if (pending.length >= MAX_PENDING_OFFERS) {
-    return {
-      ok: false as const,
-      error: `Aynı anda en fazla ${MAX_PENDING_OFFERS} açık teklifin olabilir.`,
-    };
+    .where(and(eq(transferOffers.fromClubId, ctx.club.id), eq(transferOffers.status, "pending")));
+  if (waiting.length >= MOST_OFFERS) {
+    return refuse(`Aynı anda en fazla ${MOST_OFFERS} açık teklifin olabilir.`);
   }
 
-  try {
-    await db.insert(transferOffers).values({
+  // Aynı oyuncuya ikinci bekleyen teklifi veritabanındaki tekil dizin engeller.
+  const sent = await db
+    .insert(transferOffers)
+    .values({
       leagueId: ctx.league.id,
-      playerId: p.id,
+      playerId: player.id,
       fromClubId: ctx.club.id,
-      toClubId: p.clubId,
+      toClubId: holder.id,
       amountCents,
       expiresAt: new Date(Date.now() + OFFER_TTL_MS),
-    });
-  } catch {
-    return {
-      ok: false as const,
-      error: "Bu oyuncu için zaten bekleyen bir teklifin var.",
-    };
-  }
+    })
+    .onConflictDoNothing()
+    .returning();
+  if (sent.length === 0) return refuse("Bu oyuncu için zaten bekleyen bir teklifin var.");
+  await pushTransfer({
+    userId: holder.ownerUserId,
+    title: "Transfer Teklifi Geldi",
+    body: `${ctx.club.name}, ${player.name} için ${euroM(amountCents)} öneriyor.`,
+  });
+  return { ok: true as const, answer: await hearBack(sent[0].id, holder) };
+}
 
+/** Bot kulüp beklemeden cevaplar; insan kulübünde teklif masada kalır. */
+async function hearBack(offerId: string, holder: { id: string; leagueId: string; ownerUserId: string | null }) {
+  if (holder.ownerUserId === null) await answerNow(holder.leagueId, holder.id);
+  const [now] = await db
+    .select({
+      status: transferOffers.status,
+      message: transferOffers.message,
+      counterCents: transferOffers.counterCents,
+    })
+    .from(transferOffers)
+    .where(eq(transferOffers.id, offerId));
+  revalidatePath("/transfer");
+  revalidatePath("/squad");
+  revalidatePath("/dashboard");
+  return now ?? null;
+}
+
+/** Karşı teklife kendi rakamınla cevap verirsin: teklif yeniden satıcının masasına gider. */
+export async function reviseTransferOffer(input: { offerId: string; amountEur: number }) {
+  const ctx = await requireLeagueContext();
+  const market = transferWindow(ctx.league);
+  if (!market.open) return windowClosedError(market);
+  const parsed = validate(z.object({ offerId: uuidSchema, amountEur: euroAmountSchema }), input);
+  if (!parsed.ok) return parsed;
+  const deal = await loadOffer(parsed.data.offerId);
+  if (!deal || deal.offer.fromClubId !== ctx.club.id) return refuse("Teklif bulunamadı.");
+  const { offer, player, seller: holder } = deal;
+  const amountCents = Math.round(parsed.data.amountEur * 100);
+  if (amountCents <= Number(offer.amountCents)) {
+    return refuse(`Yeni teklifin ${euroM(Number(offer.amountCents))} üstünde olmalı.`);
+  }
+  const allowed = offerBand(Number(player.marketValueCents), holder.ownerUserId !== null);
+  if (amountCents > allowed.max) return refuse(bandError(allowed, "Teklif"));
+  if (ctx.club.balanceCents < amountCents) return refuse("Bütçen bu teklifi karşılamıyor.");
+  const sent = await db
+    .update(transferOffers)
+    .set({
+      status: "pending",
+      amountCents,
+      counterCents: null,
+      message: null,
+      respondedAt: null,
+      expiresAt: new Date(Date.now() + OFFER_TTL_MS),
+    })
+    .where(and(eq(transferOffers.id, offer.id), eq(transferOffers.status, "countered")))
+    .returning();
+  if (sent.length === 0) return refuse("Bekleyen bir karşı teklif yok.");
+  await pushTransfer({
+    userId: holder.ownerUserId,
+    title: "Teklif Arttı",
+    body: `${ctx.club.name}, ${player.name} için ${euroM(amountCents)} öneriyor.`,
+  });
+  return { ok: true as const, answer: await hearBack(offer.id, holder) };
+}
+
+/** Söylediğin karşı fiyatı geri alırsın; gelen teklif yeniden masandadır. */
+export async function retractCounterOffer(input: { offerId: string }) {
+  const ctx = await requireLeagueContext();
+  const parsed = validate(z.object({ offerId: uuidSchema }), input);
+  if (!parsed.ok) return parsed;
+  const taken = await db
+    .update(transferOffers)
+    .set({ status: "pending", counterCents: null, message: null, respondedAt: null })
+    .where(
+      and(
+        eq(transferOffers.id, parsed.data.offerId),
+        eq(transferOffers.toClubId, ctx.club.id),
+        eq(transferOffers.status, "countered"),
+      ),
+    )
+    .returning();
+  if (taken.length === 0) return refuse("Bu karşı teklif geri alınamaz.");
   revalidatePath("/transfer");
   return { ok: true as const };
 }
 
-/** Withdraw an offer you sent while it is still pending. */
+/** Gönderdiğin teklifi, sonuçlanmadıysa geri çeker. */
 export async function withdrawTransferOffer(input: { offerId: string }) {
   const ctx = await requireLeagueContext();
   const parsed = validate(z.object({ offerId: uuidSchema }), input);
@@ -157,27 +191,72 @@ export async function withdrawTransferOffer(input: { offerId: string }) {
       and(
         eq(transferOffers.id, parsed.data.offerId),
         eq(transferOffers.fromClubId, ctx.club.id),
-        // Only a live offer can be pulled. "Anything but accepted" let a
-        // refused or expired one be relabelled as withdrawn.
         inArray(transferOffers.status, ["pending", "countered"]),
       ),
     )
     .returning();
-  if (updated.length === 0) {
-    return { ok: false as const, error: "Bu teklif geri çekilemez." };
-  }
+  if (updated.length === 0) return refuse("Bu teklif geri çekilemez.");
   revalidatePath("/transfer");
   return { ok: true as const };
 }
 
-/**
- * Answer an offer for one of your players.
- *
- * The transfer itself is a chain of conditional writes: claim the offer,
- * take the money, move the player only if you still own him, and refund if
- * any step refuses. That ordering is what keeps two simultaneous acceptances
- * from selling the same player twice.
- */
+const seller = alias(clubs, "seller");
+const buyer = alias(clubs, "buyer");
+
+/** Teklif, oyuncusu ve iki kulübüyle birlikte. */
+async function loadOffer(offerId: string) {
+  const [row] = await db
+    .select({ offer: transferOffers, player: players, seller, buyer })
+    .from(transferOffers)
+    .innerJoin(players, eq(players.id, transferOffers.playerId))
+    .innerJoin(seller, eq(seller.id, transferOffers.toClubId))
+    .innerJoin(buyer, eq(buyer.id, transferOffers.fromClubId))
+    .where(eq(transferOffers.id, offerId))
+    .limit(1);
+  return row;
+}
+
+type Deal = NonNullable<Awaited<ReturnType<typeof loadOffer>>>;
+
+/** Anlaşılan bedelle transferi bitirir; olmuyorsa nedenini tarafın diliyle söyler. */
+async function close(
+  { offer, seller: from, buyer: to }: Deal,
+  amountCents: number,
+  whose: "own" | "theirs",
+  why: Record<DealFailure["reason"], string>,
+) {
+  const squad = await db
+    .select({ id: players.id, position: players.position })
+    .from(players)
+    .where(eq(players.clubId, from.id));
+  const held = saleRefusal(squad, offer.playerId, whose);
+  if (held) return refuse(held);
+
+  const settled = await settleOffer(offer, amountCents, {
+    sellerName: from.name,
+    buyerName: to.name,
+  });
+  if (!settled.ok) return refuse(why[settled.reason]);
+  await pushTransfer(
+    whose === "own"
+      ? {
+          userId: to.ownerUserId,
+          title: "Teklifin Kabul Edildi",
+          body: `${settled.playerName}, ${euroM(amountCents)} bedelle kadronda.`,
+        }
+      : {
+          userId: from.ownerUserId,
+          title: "Karşı Teklifin Kabul Edildi",
+          body: `${settled.playerName}, ${euroM(amountCents)} bedelle ${to.name} kulübüne gitti.`,
+        },
+  );
+  revalidatePath("/transfer");
+  revalidatePath("/squad");
+  revalidatePath("/dashboard");
+  return { ok: true as const, playerName: settled.playerName };
+}
+
+/** Oyuncularından biri için gelen teklife cevap verir. */
 export async function respondToTransferOffer(input: {
   offerId: string;
   action: "accept" | "reject" | "counter";
@@ -194,206 +273,90 @@ export async function respondToTransferOffer(input: {
   );
   if (!parsed.ok) return parsed;
 
-  const [offer] = await db
-    .select()
-    .from(transferOffers)
-    .where(eq(transferOffers.id, parsed.data.offerId))
-    .limit(1);
-  if (!offer) return { ok: false as const, error: "Teklif bulunamadı." };
-  if (offer.toClubId !== ctx.club.id) {
-    return { ok: false as const, error: "Bu teklif sana yapılmadı." };
-  }
-  if (offer.status !== "pending") {
-    return { ok: false as const, error: "Bu teklif artık geçerli değil." };
-  }
+  const deal = await loadOffer(parsed.data.offerId);
+  if (!deal) return refuse("Teklif bulunamadı.");
+  const { offer, player, buyer: suitor } = deal;
+  if (offer.toClubId !== ctx.club.id) return refuse("Bu teklif sana yapılmadı.");
+  if (offer.status !== "pending") return refuse("Bu teklif artık geçerli değil.");
 
-  if (parsed.data.action === "reject") {
-    await db
+  const answer = (set: Partial<typeof transferOffers.$inferInsert>) =>
+    db
       .update(transferOffers)
-      .set({ status: "rejected", message: null, respondedAt: new Date() })
-      .where(
-        and(
-          eq(transferOffers.id, offer.id),
-          eq(transferOffers.status, "pending"),
-        ),
-      );
+      .set({ message: null, respondedAt: new Date(), ...set })
+      .where(and(eq(transferOffers.id, offer.id), eq(transferOffers.status, "pending")))
+      .returning();
+
+  // Hayır demek her zaman serbesttir. Fiyat söylemek ve satmak ticarettir,
+  // transfer dönemini bekler.
+  if (parsed.data.action === "reject") {
+    const [said] = await answer({ status: "rejected" });
+    if (!said) return refuse("Bu teklif artık geçerli değil.");
+    await pushTransfer({
+      userId: suitor.ownerUserId,
+      title: "Teklifin Reddedildi",
+      body: `${ctx.club.name}, ${player.name} için teklifini geri çevirdi.`,
+    });
     revalidatePath("/transfer");
     return { ok: true as const };
   }
 
-  // Saying no is unwinding, so it works all year. Naming a price or selling is
-  // trading, and trading waits for the window.
-  const w = transferWindow(ctx.league);
-  if (!w.open) return windowClosedError(w) as { ok: false; error: string };
-  if (offer.expiresAt.getTime() <= Date.now()) {
-    return { ok: false as const, error: "Bu teklifin süresi doldu." };
-  }
+  const market = transferWindow(ctx.league);
+  if (!market.open) return windowClosedError(market);
+  if (offer.expiresAt.getTime() <= Date.now()) return refuse("Bu teklifin süresi doldu.");
 
   if (parsed.data.action === "counter") {
     const counterCents = Math.round((parsed.data.counterEur ?? 0) * 100);
     if (counterCents <= Number(offer.amountCents)) {
-      return {
-        ok: false as const,
-        error: "Karşı teklif, gelen tekliften yüksek olmalı.",
-      };
+      return refuse("Karşı teklif, gelen tekliften yüksek olmalı.");
     }
-    const countered = await db
-      .update(transferOffers)
-      .set({
-        status: "countered",
-        counterCents,
-        respondedAt: new Date(),
-        message: null,
-        expiresAt: new Date(Date.now() + OFFER_TTL_MS),
-      })
-      .where(
-        and(
-          eq(transferOffers.id, offer.id),
-          eq(transferOffers.status, "pending"),
-        ),
-      )
-      .returning();
-    if (countered.length === 0) {
-      return { ok: false as const, error: "Bu teklif artık geçerli değil." };
+    const { max } = offerBand(Number(player.marketValueCents), suitor.ownerUserId !== null);
+    if (counterCents > max) {
+      return refuse(`${player.name} için en fazla ${euroM(max)} isteyebilirsin.`);
     }
+    const [said] = await answer({
+      status: "countered",
+      counterCents,
+      expiresAt: new Date(Date.now() + OFFER_TTL_MS),
+    });
+    if (!said) return refuse("Bu teklif artık geçerli değil.");
+    await pushTransfer({
+      userId: suitor.ownerUserId,
+      title: "Karşı Teklif Geldi",
+      body: `${ctx.club.name}, ${player.name} için ${euroM(counterCents)} istiyor.`,
+    });
     revalidatePath("/transfer");
     return { ok: true as const };
   }
 
-  // ── Accept ────────────────────────────────────────────────────
-  const refusal = await saleRefusal(ctx.club.id, offer.playerId, "Kadron");
-  if (refusal) return { ok: false as const, error: refusal };
-
-  const settled = await settleOffer(offer, Number(offer.amountCents));
-  if (!settled.ok) {
-    return {
-      ok: false as const,
-      error: {
-        stale: "Bu teklif artık geçerli değil.",
-        unpaid: "Teklifi yapan kulübün kasasında artık bu para yok.",
-        gone: "Bu oyuncu artık kadronda değil.",
-      }[settled.reason],
-    };
-  }
-
-  revalidatePath("/transfer");
-  revalidatePath("/squad");
-  revalidatePath("/dashboard");
-  return { ok: true as const };
-}
-
-/** Why a club may not let this player go, or null when it may. */
-async function saleRefusal(
-  clubId: string,
-  playerId: string,
-  whose: "Kadron" | "Kadroları",
-): Promise<string | null> {
-  const squad = await db
-    .select({ id: players.id, position: players.position })
-    .from(players)
-    .where(eq(players.clubId, clubId));
-  if (squad.length <= 14) {
-    return whose === "Kadron"
-      ? "Kadron 14 oyuncunun altına inemez. Önce takviye yap."
-      : "Kadroları çok daraldı, artık satmıyorlar.";
-  }
-  const player = squad.find((p) => p.id === playerId);
-  if (
-    player?.position === "GK" &&
-    squad.filter((p) => p.position === "GK").length <= 1
-  ) {
-    return whose === "Kadron"
-      ? "Bu senin son kalecin. Önce yeni bir kaleci al."
-      : "Son kalecileri kaldı, artık satmıyorlar.";
-  }
-  return null;
+  return close(deal, Number(offer.amountCents), "own", {
+    stale: "Bu teklif artık geçerli değil.",
+    unpaid: "Teklifi yapan kulübün kasasında artık bu para yok.",
+    gone: "Bu oyuncu artık kadronda değil.",
+  });
 }
 
 /**
- * Accept a counter-offer the selling club named.
- *
- * A bot already said yes when it named the price, so the transfer completes on
- * the spot. A human seller is asked to confirm, as before.
+ * Karşı teklifi kabul eder. Rakamı satan kulüp kendisi söyledi, bu yüzden
+ * transfer hemen biter; satıcıdan ikinci bir onay istenmez.
  */
 export async function acceptCounterOffer(input: { offerId: string }) {
   const ctx = await requireLeagueContext();
-  // Transfer window. Actions that ACQUIRE or LIST a player are gated; actions
-  // that unwind a commitment (withdrawing a listing, a bid or an offer) stay
-  // open, because trapping someone in a deal they no longer want is not what
-  // a closed window means.
-  {
-    const w = transferWindow(ctx.league);
-    if (!w.open) return windowClosedError(w) as { ok: false; error: string };
-  }
+  const market = transferWindow(ctx.league);
+  if (!market.open) return windowClosedError(market);
   const parsed = validate(z.object({ offerId: uuidSchema }), input);
   if (!parsed.ok) return parsed;
 
-  const [offer] = await db
-    .select()
-    .from(transferOffers)
-    .where(eq(transferOffers.id, parsed.data.offerId))
-    .limit(1);
-  if (!offer) return { ok: false as const, error: "Teklif bulunamadı." };
-  if (offer.fromClubId !== ctx.club.id) {
-    return { ok: false as const, error: "Bu teklif senin değil." };
-  }
+  const deal = await loadOffer(parsed.data.offerId);
+  if (!deal) return refuse("Teklif bulunamadı.");
+  const { offer } = deal;
+  if (offer.fromClubId !== ctx.club.id) return refuse("Bu teklif senin değil.");
   if (offer.status !== "countered" || offer.counterCents === null) {
-    return { ok: false as const, error: "Bekleyen bir karşı teklif yok." };
+    return refuse("Bekleyen bir karşı teklif yok.");
   }
-
-  if (offer.expiresAt.getTime() <= Date.now()) {
-    return { ok: false as const, error: "Bu karşı teklifin süresi doldu." };
-  }
-  if (ctx.club.balanceCents < Number(offer.counterCents)) {
-    return { ok: false as const, error: "Bütçen bu rakamı karşılamıyor." };
-  }
-
-  const [seller] = await db
-    .select({ aiManaged: clubs.aiManaged })
-    .from(clubs)
-    .where(eq(clubs.id, offer.toClubId))
-    .limit(1);
-  if (seller?.aiManaged) {
-    const refusal = await saleRefusal(offer.toClubId, offer.playerId, "Kadroları");
-    if (refusal) return { ok: false as const, error: refusal };
-    const settled = await settleOffer(offer, Number(offer.counterCents));
-    if (!settled.ok) {
-      return {
-        ok: false as const,
-        error: {
-          stale: "Bu teklif artık geçerli değil.",
-          unpaid: "Bütçen bu rakamı karşılamıyor.",
-          gone: "Bu oyuncu artık o kulüpte değil.",
-        }[settled.reason],
-      };
-    }
-    revalidatePath("/transfer");
-    revalidatePath("/squad");
-    revalidatePath("/dashboard");
-    return { ok: true as const, playerName: settled.playerName };
-  }
-
-  // Re-open at the counter price; the human who named it confirms.
-  const reopened = await db
-    .update(transferOffers)
-    .set({
-      amountCents: offer.counterCents,
-      status: "pending",
-      counterCents: null,
-      respondedAt: null,
-      message: null,
-      expiresAt: new Date(Date.now() + OFFER_TTL_MS),
-    })
-    .where(
-      and(
-        eq(transferOffers.id, offer.id),
-        eq(transferOffers.status, "countered"),
-      ),
-    )
-    .returning();
-  if (reopened.length === 0) {
-    return { ok: false as const, error: "Bu teklif artık geçerli değil." };
-  }
-  revalidatePath("/transfer");
-  return { ok: true as const, playerName: null };
+  if (offer.expiresAt.getTime() <= Date.now()) return refuse("Bu karşı teklifin süresi doldu.");
+  return close(deal, Number(offer.counterCents), "theirs", {
+    stale: "Bu teklif artık geçerli değil.",
+    unpaid: "Bütçen bu rakamı karşılamıyor.",
+    gone: "Bu oyuncu artık o kulüpte değil.",
+  });
 }

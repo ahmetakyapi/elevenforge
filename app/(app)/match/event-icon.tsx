@@ -10,6 +10,7 @@ import {
   Replace,
   Shield,
   Swords,
+  X,
 } from "lucide-react";
 import type { MatchEvent } from "@/lib/engine/match";
 
@@ -32,6 +33,8 @@ export function EventIcon({ e, size = 16 }: { e: MatchEvent; size?: number }) {
   switch (e.type) {
     case "goal":
       return <BallIcon size={size} />;
+    case "spot":
+      return e.scored ? <BallIcon size={size} /> : <X {...p} />;
     case "card":
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>

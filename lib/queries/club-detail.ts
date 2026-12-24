@@ -13,7 +13,7 @@
  * action and would be pointless if this page gave them away. Balance is also
  * withheld: knowing exactly what a rival can spend would break negotiation.
  */
-import { and, desc, eq, ne, or } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { clubs, fixtures, players, users } from "@/lib/schema";
 import { managerFor } from "@/lib/managers";
@@ -86,55 +86,68 @@ export async function loadClubDetail(
   ctx: LeagueContext,
   clubId: string,
 ): Promise<ClubDetail | null> {
-  const [club] = await db
-    .select()
-    .from(clubs)
+  const [leagueClubs, seasonFixtures, roster] = await Promise.all([
     // Scoped to the caller's league: a club id from another league must not
     // resolve, or the page becomes a cross-league information leak.
-    .where(and(eq(clubs.id, clubId), eq(clubs.leagueId, ctx.league.id)));
+    db
+      .select({
+        id: clubs.id,
+        name: clubs.name,
+        shortName: clubs.shortName,
+        city: clubs.city,
+        color: clubs.color,
+        color2: clubs.color2,
+        division: clubs.division,
+        prestige: clubs.prestige,
+        aiManaged: clubs.aiManaged,
+        ownerUserId: clubs.ownerUserId,
+        ownerName: users.name,
+        seasonPoints: clubs.seasonPoints,
+        seasonWins: clubs.seasonWins,
+        seasonDraws: clubs.seasonDraws,
+        seasonLosses: clubs.seasonLosses,
+        seasonGoalsFor: clubs.seasonGoalsFor,
+        seasonGoalsAgainst: clubs.seasonGoalsAgainst,
+      })
+      .from(clubs)
+      .leftJoin(users, eq(users.id, clubs.ownerUserId))
+      .where(eq(clubs.leagueId, ctx.league.id)),
+    // Kümenin bütün sezonu: eşitliği ikili maçlar bozar, sıra puan durumuyla
+    // tutsun. Kulübün kendi maçları bunun içinden seçilir.
+    db
+      .select({
+        id: fixtures.id,
+        week: fixtures.weekNumber,
+        homeClubId: fixtures.homeClubId,
+        awayClubId: fixtures.awayClubId,
+        homeScore: fixtures.homeScore,
+        awayScore: fixtures.awayScore,
+        status: fixtures.status,
+      })
+      .from(fixtures)
+      .where(
+        and(
+          eq(fixtures.leagueId, ctx.league.id),
+          eq(fixtures.seasonNumber, ctx.league.seasonNumber),
+          eq(
+            fixtures.division,
+            db.select({ division: clubs.division }).from(clubs).where(eq(clubs.id, clubId)),
+          ),
+        ),
+      )
+      .orderBy(fixtures.weekNumber),
+    db
+      .select()
+      .from(players)
+      .where(and(eq(players.clubId, clubId), eq(players.leagueId, ctx.league.id)))
+      .orderBy(desc(players.overall)),
+  ]);
+  const club = leagueClubs.find((c) => c.id === clubId);
   if (!club) return null;
 
-  const [owner] = club.ownerUserId
-    ? await db
-        .select({ name: users.name })
-        .from(users)
-        .where(eq(users.id, club.ownerUserId))
-    : [];
-
-  const divisionClubs = await db
-    .select()
-    .from(clubs)
-    .where(
-      and(eq(clubs.leagueId, ctx.league.id), eq(clubs.division, club.division)),
-    );
-
-  // Head-to-head tiebreaks need the division's finished fixtures, the same
-  // input the standings page uses, so the position shown here matches it.
-  const divisionFixtures = await db
-    .select({
-      homeClubId: fixtures.homeClubId,
-      awayClubId: fixtures.awayClubId,
-      homeScore: fixtures.homeScore,
-      awayScore: fixtures.awayScore,
-      status: fixtures.status,
-    })
-    .from(fixtures)
-    .where(
-      and(
-        eq(fixtures.leagueId, ctx.league.id),
-        eq(fixtures.division, club.division),
-        eq(fixtures.seasonNumber, ctx.league.seasonNumber),
-      ),
-    );
-
-  const table = sortStandings(divisionClubs, divisionFixtures);
-  const position = table.findIndex((c) => c.id === club.id) + 1;
-
-  const roster = await db
-    .select()
-    .from(players)
-    .where(eq(players.clubId, club.id))
-    .orderBy(desc(players.overall));
+  const divisionClubs = leagueClubs.filter((c) => c.division === club.division);
+  const position =
+    sortStandings(divisionClubs, seasonFixtures).findIndex((c) => c.id === club.id) + 1;
 
   const squad: ClubDetailPlayer[] = roster.map((p) => {
     let form: number[] = [];
@@ -163,46 +176,11 @@ export async function loadClubDetail(
 
   // Recent results and the next fixture, both directions of the join folded
   // into one opponent-shaped row.
-  const rows = await db
-    .select({
-      id: fixtures.id,
-      week: fixtures.weekNumber,
-      home: fixtures.homeClubId,
-      away: fixtures.awayClubId,
-      homeScore: fixtures.homeScore,
-      awayScore: fixtures.awayScore,
-      status: fixtures.status,
-      scheduledAt: fixtures.scheduledAt,
-    })
-    .from(fixtures)
-    .where(
-      and(
-        eq(fixtures.leagueId, ctx.league.id),
-        eq(fixtures.seasonNumber, ctx.league.seasonNumber),
-        or(eq(fixtures.homeClubId, club.id), eq(fixtures.awayClubId, club.id)),
-      ),
-    )
-    .orderBy(fixtures.weekNumber);
-
-  const byId = new Map(divisionClubs.map((c) => [c.id, c]));
-  // A cup tie can pair clubs from different divisions, so the opponent is not
-  // guaranteed to be in `divisionClubs`.
-  const missing = rows
-    .map((r) => (r.home === club.id ? r.away : r.home))
-    .filter((id) => !byId.has(id));
-  if (missing.length > 0) {
-    const extra = await db
-      .select()
-      .from(clubs)
-      .where(
-        and(eq(clubs.leagueId, ctx.league.id), ne(clubs.id, club.id)),
-      );
-    for (const c of extra) byId.set(c.id, c);
-  }
-
-  const shape = (r: (typeof rows)[number]): ClubDetailFixture | null => {
-    const isHome = r.home === club.id;
-    const opp = byId.get(isHome ? r.away : r.home);
+  const byId = new Map(leagueClubs.map((c) => [c.id, c]));
+  const shape = (r: (typeof seasonFixtures)[number]): ClubDetailFixture | null => {
+    const isHome = r.homeClubId === club.id;
+    if (!isHome && r.awayClubId !== club.id) return null;
+    const opp = byId.get(isHome ? r.awayClubId : r.homeClubId);
     if (!opp) return null;
     const played = r.status === "finished";
     const mine = isHome ? r.homeScore : r.awayScore;
@@ -230,7 +208,7 @@ export async function loadClubDetail(
     };
   };
 
-  const shaped = rows.map(shape).filter((f): f is ClubDetailFixture => f !== null);
+  const shaped = seasonFixtures.map(shape).filter((f): f is ClubDetailFixture => f !== null);
   const recent = shaped.filter((f) => f.played).slice(-5).reverse();
   const next = shaped.find((f) => !f.played) ?? null;
 
@@ -247,7 +225,7 @@ export async function loadClubDetail(
     prestige: club.prestige,
     isMine: club.id === ctx.club.id,
     isBot: club.aiManaged,
-    managerName: managerFor({ ...club, ownerName: owner?.name }).name,
+    managerName: managerFor(club).name,
     position,
     divisionSize: divisionClubs.length,
     played: club.seasonWins + club.seasonDraws + club.seasonLosses,

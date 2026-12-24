@@ -11,6 +11,7 @@
  * Kayıtlı kadroda sıra anlam taşır: `xi[i]`, `FORMATIONS[f][i]` yerindedir.
  */
 import { ROLE_ATTR_OFFSETS, ROLE_NEEDS, type AttrOffsets } from "@/lib/attributes";
+import { hashId } from "@/lib/rng";
 import type { Formation, Position } from "@/types";
 
 /** x: soldan sağa, y: 0 rakip kale, 100 kendi kalemiz. */
@@ -122,29 +123,76 @@ const KIN: Record<string, readonly string[]> = {
   ST: ["CF"], CF: ["ST", "AM"],
 };
 
-export type SlotPlayer = {
-  role: string;
-  position: Position;
-  /** Veritabanında JSON metni, ekranda dizi. */
-  secondaryRoles?: string[] | string | null;
+export const isKin = (role: string, slotRole: string) => KIN[slotRole]?.includes(role) ?? false;
+
+/** Mevkinin oyuncu grubu. */
+export const ROLE_POSITION: Record<string, Position> = {
+  GK: "GK",
+  LB: "DEF", CB: "DEF", RB: "DEF",
+  CDM: "MID", CM: "MID", AM: "MID", LM: "MID", RM: "MID",
+  LW: "FWD", RW: "FWD", CF: "FWD", ST: "FWD",
 };
 
-function secondaries(v: SlotPlayer["secondaryRoles"]): string[] {
-  if (Array.isArray(v)) return v;
-  if (!v || v === "[]") return [];
-  try {
-    const parsed = JSON.parse(v);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+/**
+ * İkinci mevkiler ya çözülmüş dizidir (ekran) ya da veritabanındaki JSON metni.
+ * Metin boşsa kimlik ve niteliklerden çıkarılır, bu yüzden ikisi de istenir:
+ * onlarsız gelen satır motorda ve ekranda sessizce ayrı sonuç verirdi.
+ */
+type Resolved = { secondaryRoles: string[] };
+type Stored = AttrOffsets & { id: string; secondaryRoles: string | null };
+export type SlotPlayer = { role: string; position: Position } & (Resolved | Stored);
+
+const isResolved = (p: Resolved | Stored): p is Resolved => Array.isArray(p.secondaryRoles);
+
+/** Oyuncunun ana mevkisinden başka bildiği yerler. */
+export function secondaryRolesOf(p: SlotPlayer): string[] {
+  if (isResolved(p)) return p.secondaryRoles;
+  if (p.secondaryRoles && p.secondaryRoles !== "[]") {
+    try {
+      const parsed: unknown = JSON.parse(p.secondaryRoles);
+      if (Array.isArray(parsed)) return parsed.filter((role): role is string => typeof role === "string" && role !== p.role);
+    } catch {
+      /* okunamayan liste boş sayılır */
+    }
   }
+  return derivedRoles(p);
+}
+
+/** Kaydında ikinci mevkisi olmayan oyuncu nereye kayabilir; baştaki daha olağan. */
+const NEIGHBOURS: Record<string, readonly string[]> = {
+  CB: ["RB", "LB", "CDM"], LB: ["CB", "LM", "RB"], RB: ["CB", "RM", "LB"],
+  CDM: ["CM", "CB"], CM: ["CDM", "AM"], AM: ["CM", "LW", "RW", "CF"],
+  LM: ["LW", "LB", "RM"], RM: ["RW", "RB", "LM"],
+  LW: ["LM", "RW", "ST"], RW: ["RM", "LW", "ST"],
+  ST: ["CF", "LW", "RW"], CF: ["ST", "AM"],
+};
+
+const derived = new WeakMap<object, string[]>();
+
+/**
+ * Kimlikten ve niteliklerden çıkar, hiçbir yere yazılmaz: aynı oyuncu sahada,
+ * ekranda ve botun gözünde aynı yerleri oynar. Dörtte biri tek mevkilik, beşte
+ * biri iki yer daha bilir. Kimliğin payı niteliğinkinden büyük: antrenman yapan
+ * oyuncunun bildiği yer değişmesin.
+ */
+function derivedRoles(p: Stored & { role: string }): string[] {
+  const known = derived.get(p);
+  if (known) return known;
+  const luck = (key: string) => hashId(key) / 2 ** 32;
+  const roll = luck(p.id);
+  const roles = (NEIGHBOURS[p.role] ?? [])
+    .map((role, i) => ({ role, pull: aptitude(p, role) + luck(p.id + role) * 28 - i * 3 }))
+    .sort((a, b) => b.pull - a.pull)
+    .slice(0, roll < 0.28 ? 0 : roll < 0.82 ? 1 : 2)
+    .map(({ role }) => role);
+  derived.set(p, roles);
+  return roles;
 }
 
 /** 3 kendi yeri, 2 oynayabildiği yer, 1 aynı bölge, 0 yabancı. */
 export function slotFit(p: SlotPlayer, slotRole: string): 0 | 1 | 2 | 3 {
   if (p.role === slotRole) return 3;
-  if (secondaries(p.secondaryRoles).includes(slotRole)) return 2;
-  if (KIN[slotRole]?.includes(p.role)) return 2;
+  if (secondaryRolesOf(p).includes(slotRole) || isKin(p.role, slotRole)) return 2;
   return SLOT_GROUPS[slotRole]?.includes(p.position) ? 1 : 0;
 }
 
@@ -155,7 +203,7 @@ export function slotFit(p: SlotPlayer, slotRole: string): 0 | 1 | 2 | 3 {
 export function familiarity(p: SlotPlayer, slotRole: string): number {
   if (p.role === slotRole) return 1;
   if ((p.role === "GK") !== (slotRole === "GK")) return 0.6;
-  if (secondaries(p.secondaryRoles).includes(slotRole)) return 0.985;
+  if (secondaryRolesOf(p).includes(slotRole)) return 0.985;
   const fit = slotFit(p, slotRole);
   return fit === 2 ? 0.965 : fit === 1 ? 0.92 : 0.8;
 }
@@ -165,14 +213,18 @@ export type RatedPlayer = SlotPlayer & AttrOffsets & { overall: number; fitness:
 const KEYS = ["pace", "shooting", "passing", "defending", "physical", "goalkeeping"] as const;
 const weigh = (a: AttrOffsets, w: AttrOffsets) => KEYS.reduce((sum, k) => sum + a[k] * w[k], 0);
 
+/** Niteliklerin bu yerin işindeki toplamı, genel güçle aynı ölçekte. */
+function aptitude(p: AttrOffsets, slotRole: string): number {
+  const need = ROLE_NEEDS[slotRole] ?? ROLE_NEEDS.CM;
+  return weigh(p, need) - weigh(ROLE_ATTR_OFFSETS[slotRole] ?? ROLE_ATTR_OFFSETS.CM, need);
+}
+
 /**
  * Bu oyuncu bu yerde kaç eder? Genel güçle aynı ölçekte: kendi yerindeki 80'lik
  * oyuncu yaklaşık 80 çıkar, stopere konan 80'lik santrfor 50'lerde kalır.
  */
 export function slotRating(p: RatedPlayer, slotRole: string): number {
-  const need = ROLE_NEEDS[slotRole] ?? ROLE_NEEDS.CM;
-  const natural = weigh(ROLE_ATTR_OFFSETS[slotRole] ?? ROLE_ATTR_OFFSETS.CM, need);
-  const skill = (weigh(p, need) - natural) * 0.7 + (p.overall - (slotFit(p, slotRole) ? 0 : 8)) * 0.3;
+  const skill = aptitude(p, slotRole) * 0.7 + (p.overall - (slotFit(p, slotRole) ? 0 : 8)) * 0.3;
   return skill * familiarity(p, slotRole) * freshness(p.fitness);
 }
 

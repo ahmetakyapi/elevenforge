@@ -1,127 +1,78 @@
 /**
- * Which clubs a new manager can take over, and what taking each one means.
- *
- * ─── Why this exists ────────────────────────────────────────────────────
- *
- * `joinLeagueByInviteCode` picked a club by sorting the bots by `id` and
- * taking the first one that a conditional UPDATE would claim. `id` is a
- * random UUID, so the "choice" was a coin toss across the whole league —
- * including the second division, which the joiner was never told about.
- *
- * Three friends joining the same league got, in whatever order they happened
- * to type the code: the title favourite, a mid-table side, and a 1. Lig club
- * with no way to know why. The in-code comment claimed it preferred a
- * mid-strength bot; it did nothing of the sort.
- *
- * Joining is the first decision a manager makes and it shapes the entire
- * season. It should be a decision, and it needs the numbers that make it one:
- * which tier, how good the squad is, what the board expects, what is in the
- * bank.
+ * Davetle gelenin seçebileceği kulüpler. Kulüp bütün sezonu belirler; küme,
+ * kadro gücü, yönetimin hedefi ve kasa bu yüzden seçimden önce görünür.
  */
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { clubs, players } from "@/lib/schema";
+import { clubs, leagues, players } from "@/lib/schema";
+import { goalLabel, type BoardGoal } from "@/lib/season-rules";
 
-export type JoinableClub = {
-  id: string;
-  name: string;
-  shortName: string;
-  city: string;
-  color: string;
-  color2: string;
-  division: number;
-  prestige: number;
-  budgetEur: number;
-  squadSize: number;
-  /** Mean overall of the squad — the honest one-number summary. */
-  avgOverall: number;
-  /** Best player, because that is what everyone actually looks at first. */
-  starName: string | null;
-  starOverall: number | null;
-  /** What the board will expect of this club, in the manager's language. */
-  expectation: string;
-};
-
-/** Board expectation, phrased the way the club would phrase it. */
-function expectationFor(division: number, prestige: number): string {
-  if (division === 2) {
-    return prestige >= 26 ? "Yükselme yarışı" : "Kadroyu kurma sezonu";
-  }
-  if (prestige >= 78) return "Şampiyonluk bekleniyor";
-  if (prestige >= 60) return "İlk 4 bekleniyor";
-  if (prestige >= 40) return "Orta sıra yeterli";
-  return "Kümede kalmak yeterli";
-}
-
-export async function loadJoinableClubs(
-  leagueId: string,
-): Promise<JoinableClub[]> {
-  const rows = await db
-    .select()
-    .from(clubs)
-    .where(
-      and(
-        eq(clubs.leagueId, leagueId),
-        eq(clubs.isBot, true),
-        isNull(clubs.ownerUserId),
-      ),
-    );
-  if (rows.length === 0) return [];
-
-  /*
-    Squad summaries in ONE query rather than one per club.
-
-    A league is 36 clubs across two tiers; a per-club round trip here would be
-    36 sequential hops on a serverless connection just to render a picker.
-  */
-  const summaries = await db
+/**
+ * Davet kodunun ligi ve boştaki kulüpleri; katılınamıyorsa nedeni. Kayıtta
+ * daha hesap yoktur, `userId` o zaman boş kalır.
+ */
+export async function loadInvite(inviteCode: string, userId?: string) {
+  const [league] = await db
     .select({
-      clubId: players.clubId,
-      squadSize: sql<string>`count(*)`,
-      avgOverall: sql<string>`avg(${players.overall})`,
-      bestOverall: sql<string>`max(${players.overall})`,
+      id: leagues.id,
+      name: leagues.name,
+      status: leagues.status,
+      seasonNumber: leagues.seasonNumber,
+      weekNumber: leagues.weekNumber,
+      seasonLength: leagues.seasonLength,
+      matchTime: leagues.matchTime,
     })
-    .from(players)
-    .where(eq(players.leagueId, leagueId))
-    .groupBy(players.clubId);
-  const byClub = new Map(summaries.map((s) => [s.clubId, s]));
+    .from(leagues)
+    .where(eq(leagues.inviteCode, inviteCode))
+    .limit(1);
+  if (!league) return { ok: false as const, error: "Davet kodu bulunamadı." };
+  if (league.status === "finished") return { ok: false as const, error: "Bu lig sona ermiş." };
 
-  // The best player per club, for the one line everybody reads first.
-  const stars = await db
-    .select({ clubId: players.clubId, name: players.name, overall: players.overall })
-    .from(players)
-    .where(eq(players.leagueId, leagueId));
-  const starByClub = new Map<string, { name: string; overall: number }>();
-  for (const p of stars) {
-    if (!p.clubId) continue;
-    const cur = starByClub.get(p.clubId);
-    if (!cur || p.overall > cur.overall) {
-      starByClub.set(p.clubId, { name: p.name, overall: p.overall });
-    }
+  const [all, squads] = await Promise.all([
+    db
+      .select({
+        id: clubs.id,
+        name: clubs.name,
+        shortName: clubs.shortName,
+        color: clubs.color,
+        color2: clubs.color2,
+        division: clubs.division,
+        boardSeasonGoal: clubs.boardSeasonGoal,
+        balanceCents: clubs.balanceCents,
+        isBot: clubs.isBot,
+        ownerUserId: clubs.ownerUserId,
+      })
+      .from(clubs)
+      .where(eq(clubs.leagueId, league.id)),
+    db
+      .select({ clubId: players.clubId, name: players.name, overall: players.overall })
+      .from(players)
+      .where(eq(players.leagueId, league.id)),
+  ]);
+  if (userId && all.some((c) => c.ownerUserId === userId)) {
+    return { ok: false as const, error: "Zaten bu ligdesin." };
   }
 
-  return rows
+  const available = all
+    .filter((c) => c.isBot && !c.ownerUserId)
     .map((c) => {
-      const s = byClub.get(c.id);
-      const star = starByClub.get(c.id);
+      const squad = squads.filter((p) => p.clubId === c.id).sort((a, b) => b.overall - a.overall);
+      const total = squad.reduce((sum, p) => sum + p.overall, 0);
       return {
         id: c.id,
         name: c.name,
         shortName: c.shortName,
-        city: c.city,
         color: c.color,
         color2: c.color2,
         division: c.division,
-        prestige: c.prestige,
         budgetEur: Math.round(Number(c.balanceCents) / 100),
-        squadSize: Number(s?.squadSize ?? 0),
-        avgOverall: Math.round(Number(s?.avgOverall ?? 0) * 10) / 10,
-        starName: star?.name ?? null,
-        starOverall: star?.overall ?? null,
-        expectation: expectationFor(c.division, c.prestige),
+        avgOverall: Math.round((total / (squad.length || 1)) * 10) / 10,
+        starName: squad[0]?.name ?? null,
+        goal: goalLabel(c.boardSeasonGoal as BoardGoal),
       };
     })
-    // Strongest first inside each tier: the list reads as a ladder, which is
-    // the shape of the decision — how much of a head start do you want.
+    // Kümesinde güçlüden zayıfa: seçim, işe ne kadar önde başlayacağındır.
     .sort((a, b) => a.division - b.division || b.avgOverall - a.avgOverall);
+  if (available.length === 0) return { ok: false as const, error: "Lig dolu, boş kulüp kalmadı." };
+  return { ok: true as const, league, clubs: available };
 }

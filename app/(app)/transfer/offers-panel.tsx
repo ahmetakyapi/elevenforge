@@ -9,7 +9,13 @@ import { useToast } from "@/components/ui/toast";
 import { POS_FULL, fmtEUR } from "@/lib/utils";
 import type { Position } from "@/types";
 import type { OfferView } from "@/lib/queries/offers";
-import { acceptCounterOffer, respondToTransferOffer, withdrawTransferOffer } from "./offer-actions";
+import {
+  acceptCounterOffer,
+  respondToTransferOffer,
+  retractCounterOffer,
+  reviseTransferOffer,
+  withdrawTransferOffer,
+} from "./offer-actions";
 import s from "./transfer.module.css";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -34,6 +40,46 @@ function versusValue(amount: number, value: number): { text: string; tone: strin
   return pct > 0
     ? { text: `değerinin %${pct} üstünde`, tone: "good" }
     : { text: `değerinin %${-pct} altında`, tone: "bad" };
+}
+
+/** Karşı teklif ve yeni teklif aynı küçük formu kullanır. */
+function AmountForm({
+  value,
+  onChange,
+  label,
+  pending,
+  onSend,
+}: {
+  value: string;
+  onChange: (typed: string) => void;
+  label: string;
+  pending: boolean;
+  onSend: (amountEur: number) => void;
+}) {
+  return (
+    <form
+      className={s.counter}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSend(millions(value));
+      }}
+    >
+      <label className={s.money}>
+        €
+        <input
+          inputMode="decimal"
+          value={value}
+          autoFocus
+          aria-label={label}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        M
+      </label>
+      <button type="submit" disabled={pending || !(millions(value) > 0)} className="btn">
+        Gönder
+      </button>
+    </form>
+  );
 }
 
 export default function OffersPanel({ offers, windowOpen }: { offers: OfferView[]; windowOpen: boolean }) {
@@ -138,36 +184,18 @@ export default function OffersPanel({ offers, windowOpen }: { offers: OfferView[
                       Reddet
                     </button>
                     {counterFor === o.id && (
-                      <form
-                        className={s.counter}
-                        onSubmit={(e) => {
-                          e.preventDefault();
+                      <AmountForm
+                        value={counterValue}
+                        onChange={setCounterValue}
+                        label="Karşı teklif, milyon euro"
+                        pending={pending}
+                        onSend={(counterEur) =>
                           run(
-                            () =>
-                              respondToTransferOffer({
-                                offerId: o.id,
-                                action: "counter",
-                                counterEur: millions(counterValue),
-                              }),
+                            () => respondToTransferOffer({ offerId: o.id, action: "counter", counterEur }),
                             "Karşı Teklif Gönderildi",
-                          );
-                        }}
-                      >
-                        <label className={s.money}>
-                          €
-                          <input
-                            inputMode="decimal"
-                            value={counterValue}
-                            autoFocus
-                            aria-label="Karşı teklif, milyon euro"
-                            onChange={(e) => setCounterValue(e.target.value)}
-                          />
-                          M
-                        </label>
-                        <button type="submit" disabled={pending || !(millions(counterValue) > 0)} className="btn">
-                          Gönder
-                        </button>
-                      </form>
+                          )
+                        }
+                      />
                     )}
                   </Offer>
                 </motion.div>
@@ -205,6 +233,21 @@ export default function OffersPanel({ offers, windowOpen }: { offers: OfferView[
                   {windowOpen ? `${fmtEUR(o.counterEur)} Öde` : "Dönem Kapalı"}
                 </button>
               )}
+              {o.status === "countered" && o.counterEur !== null && windowOpen && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  aria-expanded={counterFor === o.id}
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setCounterFor(counterFor === o.id ? null : o.id);
+                    const halfway = (o.amountEur + (o.counterEur ?? o.amountEur)) / 2;
+                    setCounterValue(String(Math.ceil(halfway / 100_000) / 10).replace(".", ","));
+                  }}
+                >
+                  Teklifi Artır
+                </button>
+              )}
               <button
                 type="button"
                 disabled={pending}
@@ -213,6 +256,17 @@ export default function OffersPanel({ offers, windowOpen }: { offers: OfferView[
               >
                 Geri Çek
               </button>
+              {counterFor === o.id && (
+                <AmountForm
+                  value={counterValue}
+                  onChange={setCounterValue}
+                  label="Yeni teklif, milyon euro"
+                  pending={pending}
+                  onSend={(amountEur) =>
+                    run(() => reviseTransferOffer({ offerId: o.id, amountEur }), "Yeni Teklifin Gitti")
+                  }
+                />
+              )}
             </Offer>
           ))}
           {countered.map((o) => (
@@ -223,7 +277,16 @@ export default function OffersPanel({ offers, windowOpen }: { offers: OfferView[
               note={`istedin, teklifleri ${fmtEUR(o.amountEur)}`}
               tone="even"
               line={`${o.otherClubName} düşünüyor`}
-            />
+            >
+              <button
+                type="button"
+                disabled={pending}
+                className="btn btn-ghost"
+                onClick={() => run(() => retractCounterOffer({ offerId: o.id }), "Karşı Teklifin Geri Alındı")}
+              >
+                Geri Al
+              </button>
+            </Offer>
           ))}
         </section>
       )}

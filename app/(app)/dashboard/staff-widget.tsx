@@ -13,13 +13,12 @@ import { Dialog } from "./dialog";
 import { TaskRow } from "./task-row";
 import { Stars } from "./stars";
 import s from "./decisions.module.css";
-
-const fmtM = (cents: number) => `€${+(cents / 100_000_000).toFixed(1).replace(".", ",")}M`;
+import { euroShort } from "@/lib/utils";
 
 const ROLE_META: Record<StaffRole, { label: string; effect: string; Icon: typeof ClipboardList }> = {
   headCoach: {
     label: "Başantrenör",
-    effect: "Takımın moralini yükseltir",
+    effect: "Antrenmanı hızlandırır, düşen morali toparlar",
     Icon: ClipboardList,
   },
   physio: {
@@ -105,7 +104,7 @@ export function StaffWidget({ staffJson }: { staffJson: string | null }) {
                         <p>{m.bio.replaceAll(" — ", ": ")}</p>
                       </div>
                       <button type="button" className="btn" disabled={pending || hired} onClick={() => hire(m.id)}>
-                        {hired ? "Görevde" : `Anlaş, ${fmtM(m.hireCostCents)}`}
+                        {hired ? "Görevde" : `Anlaş, ${euroShort(m.hireCostCents)}`}
                       </button>
                     </div>
                   );

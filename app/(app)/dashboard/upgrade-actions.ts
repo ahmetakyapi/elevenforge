@@ -2,69 +2,39 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { FACILITY_NAME, upgradeCostCents, type Facility } from "@/lib/facilities";
 import { purchaseFacilityLevel } from "@/lib/money";
 import { feedEvents } from "@/lib/schema";
 import { requireLeagueContext } from "@/lib/session";
+import { euroM } from "@/lib/utils";
 
-/**
- * Cost to upgrade `from`-level facility to `from + 1`. Caps at L5.
- * The cost curve doubles each tier so late-game upgrades are a real
- * budget commitment.
- */
-function upgradeCostCents(currentLevel: number): number {
-  if (currentLevel >= 5) return 0;
-  const base = 500_000_000; // €5M for L1 → L2
-  return base * Math.pow(2, currentLevel - 1);
+async function upgrade(facility: Facility) {
+  const { club, league } = await requireLeagueContext();
+  const level = club[facility];
+  const cost = upgradeCostCents(level);
+  if (cost === null) return { ok: false as const, error: "Tesis zaten en üst seviyede." };
+  const newLevel = level + 1;
+  const done = await purchaseFacilityLevel(club.id, facility, level, cost, undefined, {
+    kind: "facility",
+    note: `${FACILITY_NAME[facility]}, Seviye ${newLevel}`,
+  });
+  if (!done) return { ok: false as const, error: `Bütçe yetersiz (${euroM(cost)} gerek).` };
+  if (facility === "stadiumLevel") {
+    await db.insert(feedEvents).values({
+      leagueId: league.id,
+      clubId: club.id,
+      eventType: "morale",
+      text: `${club.name} stadyumunu büyüttü, yeni seviye ${newLevel}.`,
+    });
+  }
+  revalidatePath("/dashboard");
+  return { ok: true as const, newLevel };
 }
 
 export async function upgradeStadium() {
-  const ctx = await requireLeagueContext();
-  if (ctx.club.stadiumLevel >= 5) {
-    return { ok: false as const, error: "Stadyum zaten maksimumda (L5)." };
-  }
-  const cost = upgradeCostCents(ctx.club.stadiumLevel);
-  const newLevel = ctx.club.stadiumLevel + 1;
-  const done = await purchaseFacilityLevel(
-    ctx.club.id,
-    "stadiumLevel",
-    ctx.club.stadiumLevel,
-    cost,
-  );
-  if (!done) {
-    return {
-      ok: false as const,
-      error: `Bütçe yetersiz (€${(cost / 100 / 1_000_000).toFixed(1).replace(".", ",")}M gerek).`,
-    };
-  }
-  await db.insert(feedEvents).values({
-    leagueId: ctx.league.id,
-    clubId: ctx.club.id,
-    eventType: "morale",
-    text: `${ctx.club.name} stadyumu L${newLevel}'e yükseltti — ev avantajı arttı.`,
-  });
-  revalidatePath("/dashboard");
-  return { ok: true as const, newLevel };
+  return upgrade("stadiumLevel");
 }
 
 export async function upgradeTraining() {
-  const ctx = await requireLeagueContext();
-  if (ctx.club.trainingLevel >= 5) {
-    return { ok: false as const, error: "Tesis zaten maksimumda." };
-  }
-  const cost = upgradeCostCents(ctx.club.trainingLevel);
-  const newLevel = ctx.club.trainingLevel + 1;
-  const done = await purchaseFacilityLevel(
-    ctx.club.id,
-    "trainingLevel",
-    ctx.club.trainingLevel,
-    cost,
-  );
-  if (!done) {
-    return {
-      ok: false as const,
-      error: `Bütçe yetersiz (€${(cost / 100 / 1_000_000).toFixed(1).replace(".", ",")}M gerek).`,
-    };
-  }
-  revalidatePath("/dashboard");
-  return { ok: true as const, newLevel };
+  return upgrade("trainingLevel");
 }

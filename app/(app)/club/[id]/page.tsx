@@ -1,3 +1,4 @@
+import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -5,6 +6,7 @@ import { CrestMark, Shirt } from "@/components/ui/crest";
 import { requireLeagueContext } from "@/lib/session";
 import { loadClubDetail, type ClubDetailPlayer } from "@/lib/queries/club-detail";
 import { POS_FULL, fmtEUR } from "@/lib/utils";
+import { uuidSchema } from "@/lib/validation";
 import type { Position } from "@/types";
 import { roleName } from "../../transfer/labels";
 import s from "./club.module.css";
@@ -20,15 +22,20 @@ const STATUS: Record<string, { label: string; bad?: boolean }> = {
 const RESULT = { W: "Galibiyet", D: "Beraberlik", L: "Mağlubiyet" } as const;
 const POSITIONS: Position[] = ["GK", "DEF", "MID", "FWD"];
 
-export default async function ClubPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  const ctx = await requireLeagueContext();
-  const club = await loadClubDetail(ctx, id);
-  if (!club) notFound();
+type Props = { params: Promise<{ id: string }> };
+
+// Başlık ve sayfa aynı kulübü bir kez okur.
+const getClub = cache(async (id: string) => {
+  if (!uuidSchema.safeParse(id).success) notFound();
+  return (await loadClubDetail(await requireLeagueContext(), id)) ?? notFound();
+});
+
+export async function generateMetadata({ params }: Props) {
+  return { title: (await getClub((await params).id)).name };
+}
+
+export default async function ClubPage({ params }: Props) {
+  const club = await getClub((await params).id);
 
   const kit = { color: club.color, color2: club.color2, short: club.shortName };
   const gd = club.goalsFor - club.goalsAgainst;

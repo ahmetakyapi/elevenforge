@@ -4,6 +4,7 @@ import { loadLatestMatch, loadNextFixturePreview } from "@/lib/queries/match";
 import MatchUi from "./match-ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Son Maç" };
 
 export default async function MatchPage() {
   const ctx = await requireLeagueContext();

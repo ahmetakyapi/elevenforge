@@ -1,6 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { clubs, cupFixtures, leagues } from "@/lib/schema";
+import { clubs, cupFixtures } from "@/lib/schema";
 import { formatInZone } from "@/lib/match-time";
 import type { LeagueContext } from "@/lib/session";
 
@@ -30,25 +30,29 @@ export type CupTie = {
 export async function loadCupBracket(
   ctx: LeagueContext,
 ): Promise<{ ties: CupTie[]; season: number; matchTime: string }> {
-  const [lg] = await db
-    .select()
-    .from(leagues)
-    .where(eq(leagues.id, ctx.league.id));
-  const rows = await db
-    .select()
-    .from(cupFixtures)
-    .where(
-      and(
-        eq(cupFixtures.leagueId, ctx.league.id),
-        eq(cupFixtures.seasonNumber, lg.seasonNumber),
-      ),
-    )
-    .orderBy(asc(cupFixtures.round), asc(cupFixtures.slot));
-
-  const cs = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, ctx.league.id));
+  const { league } = ctx;
+  const [rows, cs] = await Promise.all([
+    db
+      .select()
+      .from(cupFixtures)
+      .where(
+        and(
+          eq(cupFixtures.leagueId, league.id),
+          eq(cupFixtures.seasonNumber, league.seasonNumber),
+        ),
+      )
+      .orderBy(asc(cupFixtures.round), asc(cupFixtures.slot)),
+    db
+      .select({
+        id: clubs.id,
+        name: clubs.name,
+        shortName: clubs.shortName,
+        color: clubs.color,
+        color2: clubs.color2,
+      })
+      .from(clubs)
+      .where(eq(clubs.leagueId, league.id)),
+  ]);
   const byId = new Map(cs.map((c) => [c.id, c]));
 
   const ties: CupTie[] = rows.map((r) => {
@@ -73,9 +77,9 @@ export async function loadCupBracket(
       winnerId: r.winnerClubId,
       status: r.status,
       scheduledAtMs: new Date(r.scheduledAt).getTime(),
-      dateLabel: formatInZone(new Date(r.scheduledAt), lg.timeZone, { day: "numeric", month: "long" }),
+      dateLabel: formatInZone(new Date(r.scheduledAt), league.timeZone, { day: "numeric", month: "long" }),
     };
   });
 
-  return { ties, season: lg.seasonNumber, matchTime: lg.matchTime };
+  return { ties, season: league.seasonNumber, matchTime: league.matchTime };
 }

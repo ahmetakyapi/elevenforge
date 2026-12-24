@@ -469,7 +469,7 @@ export function predictions(
   r: () => number,
 ): Array<{ fixture: string; call: string }> {
   return fixturesNext.slice(0, 4).map((f) => ({
-    fixture: `${f.homeName} — ${f.awayName}`,
+    fixture: `${f.homeName} - ${f.awayName}`,
     call: fill(pick(PREDICTIONS, r), { home: f.homeName, away: f.awayName }),
   }));
 }

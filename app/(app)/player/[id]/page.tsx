@@ -12,6 +12,7 @@ import MakeOffer from "./make-offer";
 import s from "./player.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Oyuncu" };
 
 const STATUS: Record<string, { label: string; tone?: string }> = {
   injured: { label: "Sakat", tone: "var(--danger)" },

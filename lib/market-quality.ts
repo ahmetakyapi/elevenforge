@@ -89,14 +89,11 @@ export function marketAge(r: () => number = Math.random): number {
 }
 
 /**
- * How many listings the market tries to keep live.
- *
- * Twelve was too few to browse and too few to have variety across four
- * positions — half the time there was no goalkeeper at any price. Twenty-two
- * is enough that every position group has several options at several prices,
- * which is what makes the screen a market rather than a queue.
+ * Kulüpsüz oyunculardan rafta duracak ilan sayısı. Kulüplerin kendi ilanları
+ * sayılmaz: onlar sayılırken bot satışları rafı dolduruyor, yeni isim hiç
+ * gelmiyordu.
  */
-export const MARKET_TARGET_LISTINGS = 22;
+export const MARKET_TARGET_LISTINGS = 10;
 
 /** How much of the market may be freshly invented stock per tick. */
 export const MAX_NEW_PER_TICK = 6;

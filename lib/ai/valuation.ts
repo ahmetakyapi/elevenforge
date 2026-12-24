@@ -12,17 +12,19 @@ import {
   MAX_AI_PRICE_MULTIPLIER,
   MIN_AI_ASKING_MULTIPLIER,
   RECENT_SIGNING_DAYS,
+  seasonBudgetCents,
 } from "@/lib/economy";
 import type { DBPlayer } from "@/lib/schema";
-import type { AiTrait } from "./profile";
+import { traitForClub, type AiTrait } from "./profile";
+import { euroM } from "@/lib/utils";
 
 type Pos = DBPlayer["position"];
 export const POSITIONS: readonly Pos[] = ["GK", "DEF", "MID", "FWD"];
 
 /** Shirts every formation in the game hands out, whatever the shape. */
-export const STARTERS: Record<Pos, number> = { GK: 1, DEF: 4, MID: 4, FWD: 2 };
+export const STARTERS: Record<Pos, number> = { GK: 1, DEF: 4, MID: 3, FWD: 3 };
 /** Bodies a club wants per position before it calls itself covered. */
-export const DEPTH_TARGET: Record<Pos, number> = { GK: 2, DEF: 7, MID: 7, FWD: 5 };
+export const DEPTH_TARGET: Record<Pos, number> = { GK: 2, DEF: 7, MID: 6, FWD: 6 };
 /** More than this in one position is hoarding: nobody buys a fourth keeper. */
 export const POSITION_CAP: Record<Pos, number> = { GK: 3, DEF: 10, MID: 10, FWD: 7 };
 /**
@@ -30,7 +32,7 @@ export const POSITION_CAP: Record<Pos, number> = { GK: 3, DEF: 10, MID: 10, FWD:
  * a bot sells its last goalkeeper (a backup rates low, so he looks like
  * deadwood) and fields an outfielder in goal for the rest of the season.
  */
-export const POSITION_FLOOR: Record<Pos, number> = { GK: 2, DEF: 5, MID: 5, FWD: 3 };
+export const POSITION_FLOOR: Record<Pos, number> = { GK: 2, DEF: 5, MID: 4, FWD: 4 };
 
 function byStrength(squad: DBPlayer[], pos: Pos, exceptId?: string): DBPlayer[] {
   return squad
@@ -54,6 +56,13 @@ export function standingOf(p: DBPlayer, squad: DBPlayer[]): Standing {
     return better < 3 ? "star" : "starter";
   }
   return rank < DEPTH_TARGET[p.position] ? "squad" : "surplus";
+}
+
+/** Bugün yedek, yarın as: tavanı takımın son asını geçen genç. Artık sayılmaz. */
+export function isProspect(p: DBPlayer, squad: DBPlayer[]): boolean {
+  if (p.age > 21) return false;
+  const last = byStrength(squad, p.position, p.id)[STARTERS[p.position] - 1];
+  return !last || p.potential >= last.overall + 3;
 }
 
 export type Fit = {
@@ -114,7 +123,7 @@ export function fitFor(
 }
 
 /** How the selling club sees the buyer. */
-export type BuyerContext = "rival" | "smaller" | "neutral";
+export type BuyerContext = "rival" | "smaller" | "neutral" | "lower";
 
 /**
  * Two clubs of the same size in the same division fight over the same places,
@@ -126,6 +135,7 @@ export function buyerContext(
   buyer: { division: number; prestige: number } | undefined,
 ): BuyerContext {
   if (!buyer) return "neutral";
+  if (buyer.division > seller.division) return "lower";
   if (
     seller.division === buyer.division &&
     Math.abs(seller.prestige - buyer.prestige) <= 8
@@ -146,17 +156,55 @@ export function askingMultiplier(
   context: BuyerContext,
 ): number {
   const standing = standingOf(p, squad);
-  const base = { star: 1.65, starter: 1.5, squad: 1.35, surplus: 1.35 }[
-    standing
-  ];
+  const base = isProspect(p, squad)
+    ? 1.6
+    : { star: 1.65, starter: 1.5, squad: 1.35, surplus: 1.35 }[standing];
   const mood = (0.5 - trait.sellWillingness) * 0.2;
   const asked = Math.max(MIN_AI_ASKING_MULTIPLIER, base + mood);
   if (context === "rival") return asked * 1.1;
   // Stepping down costs extra, but only for a man with a place to lose.
-  if (context === "smaller" && (standing === "star" || standing === "starter")) {
+  if ((context === "smaller" || context === "lower") && (standing === "star" || standing === "starter")) {
     return asked * 1.15;
   }
   return asked;
+}
+
+/** Kasası dolu kulüp asını ucuza bırakmaz. */
+const RICH = 1.2;
+
+type Dealer = { id: string; division: number; prestige: number; balanceCents: number };
+
+/** Kulübün bu alıcıdan isteyeceği rakam, ekranda yazıldığı adıma yuvarlanmış. */
+export function askingPriceCents(
+  p: DBPlayer,
+  squad: DBPlayer[],
+  seller: Dealer,
+  buyer: { division: number; prestige: number } | undefined,
+): number {
+  const standing = standingOf(p, squad);
+  const plays = standing === "star" || standing === "starter";
+  const rich =
+    plays &&
+    Number(seller.balanceCents) > seasonBudgetCents(seller.prestige, seller.division) * RICH;
+  return tidyUp(
+    Number(p.marketValueCents) *
+      askingMultiplier(p, squad, traitForClub(seller.id), buyerContext(seller, buyer)) *
+      (rich ? 1.25 : 1),
+  );
+}
+
+const tidyUp = (cents: number) => Math.ceil(cents / 10_000_000) * 10_000_000;
+
+/** Üst ligde oynayan as, alt lige inmez; yaşı ilerleyen için bu kural kalkar. */
+export function refusesToDrop(
+  p: DBPlayer,
+  squad: DBPlayer[],
+  seller: { division: number },
+  buyer: { division: number } | undefined,
+): boolean {
+  if (!buyer || buyer.division <= seller.division || p.age >= 32) return false;
+  const standing = standingOf(p, squad);
+  return standing === "star" || standing === "starter";
 }
 
 /**
@@ -204,17 +252,20 @@ export function capForRecentSigning(
   return Math.min(capCents, recent.priceCents);
 }
 
+/**
+ * Botlara üst üste satan kulübün malı ucuzlar. Doymayan pazarda tek yol her
+ * gün satmaktı: bir sezonda €251M gelir. `sold`, kulübün son iki haftada botlara
+ * sattığı oyuncu sayısı.
+ */
+export const demandFactor = (sold: number) => Math.max(0.5, 1 - 0.08 * sold);
+
 /** Ceiling for a fixed-price listing or an auction a human opened. */
-export function listingCapCents(p: DBPlayer, recent?: RecentMove): number {
+export function listingCapCents(p: DBPlayer, recent?: RecentMove, sold = 0): number {
   return capForRecentSigning(
     p,
     recent,
-    Math.round(Number(p.marketValueCents) * MAX_AI_PRICE_MULTIPLIER),
+    Math.round(Number(p.marketValueCents) * MAX_AI_PRICE_MULTIPLIER * demandFactor(sold)),
   );
-}
-
-export function euroM(cents: number): string {
-  return `€${(cents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M`;
 }
 
 /**
@@ -246,7 +297,7 @@ export function counterReason(
   if (context === "rival") return `Doğrudan rakibimizsiniz, ${p.name} için ${price} istiyoruz.`;
   const standing = standingOf(p, squad);
   const plays = standing === "star" || standing === "starter";
-  if (context === "smaller" && plays) {
+  if ((context === "smaller" || context === "lower") && plays) {
     return `${p.name} daha küçük bir kulübe gitmeye sıcak bakmıyor. ${price} olursa konuşuruz.`;
   }
   return plays

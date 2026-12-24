@@ -29,69 +29,59 @@ export type LeagueContext = {
   isCommissioner: boolean;
 };
 
-async function resolveLeagueContext(): Promise<LeagueContext> {
+export const getSessionUserId = cache(async function getSessionUserId(): Promise<string | null> {
   const session = await auth();
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) redirect("/login");
+  return (session?.user as { id?: string } | undefined)?.id ?? null;
+});
 
-  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  if (!user) redirect("/login");
+/**
+ * Menajer, kulüpleri ve ligleri tek sorguda. Yerleşim ve sayfa aynı istekte
+ * bunu paylaşır; `cache` istekler arasında saklamaz, her açılış taze okur.
+ */
+const loadContext = cache(async (): Promise<LeagueContext | "signed-out" | "no-club"> => {
+  const userId = await getSessionUserId();
+  if (!userId) return "signed-out";
 
-  // Find every club this user owns, joined to its league.
-  const owned = await db
-    .select({
-      clubId: clubs.id,
-      clubName: clubs.name,
-      leagueId: leagues.id,
-      leagueName: leagues.name,
-    })
-    .from(clubs)
-    .innerJoin(leagues, eq(leagues.id, clubs.leagueId))
-    .where(eq(clubs.ownerUserId, user.id))
+  const rows = await db
+    .select({ user: users, club: clubs, league: leagues })
+    .from(users)
+    .leftJoin(clubs, eq(clubs.ownerUserId, users.id))
+    .leftJoin(leagues, eq(leagues.id, clubs.leagueId))
+    .where(eq(users.id, userId))
     .orderBy(desc(clubs.createdAt));
-  if (owned.length === 0) redirect("/lobby");
+  if (rows.length === 0) return "signed-out";
 
-  const preferred =
-    (user.currentLeagueId &&
-      owned.find((o) => o.leagueId === user.currentLeagueId)) ||
-    owned[0];
+  const { user } = rows[0];
+  const owned = rows.flatMap(({ club, league }) => (club && league ? [{ club, league }] : []));
+  const active = owned.find((o) => o.league.id === user.currentLeagueId) ?? owned[0];
+  if (!active) return "no-club";
 
   // Self-heal: if currentLeagueId pointed at a deleted league, snap it to the
   // first owned league so future loads avoid the lookup miss.
-  if (user.currentLeagueId !== preferred.leagueId) {
-    await db
-      .update(users)
-      .set({ currentLeagueId: preferred.leagueId })
-      .where(eq(users.id, user.id));
-    user.currentLeagueId = preferred.leagueId;
+  if (user.currentLeagueId !== active.league.id) {
+    user.currentLeagueId = active.league.id;
+    await db.update(users).set({ currentLeagueId: active.league.id }).where(eq(users.id, user.id));
   }
-
-  const [league] = await db
-    .select()
-    .from(leagues)
-    .where(eq(leagues.id, preferred.leagueId))
-    .limit(1);
-  const [userClub] = await db
-    .select()
-    .from(clubs)
-    .where(
-      and(eq(clubs.leagueId, preferred.leagueId), eq(clubs.ownerUserId, user.id)),
-    )
-    .limit(1);
-  if (!league || !userClub) redirect("/lobby");
 
   return {
     user,
-    league,
-    club: userClub,
-    ownedLeagues: owned.map((o) => ({
-      leagueId: o.leagueId,
-      clubId: o.clubId,
-      leagueName: o.leagueName,
-      clubName: o.clubName,
+    league: active.league,
+    club: active.club,
+    ownedLeagues: owned.map(({ club, league }) => ({
+      leagueId: league.id,
+      clubId: club.id,
+      leagueName: league.name,
+      clubName: club.name,
     })),
-    isCommissioner: league.createdByUserId === user.id,
+    isCommissioner: active.league.createdByUserId === user.id,
   };
+});
+
+export async function requireLeagueContext(): Promise<LeagueContext> {
+  const ctx = await loadContext();
+  if (ctx === "signed-out") redirect("/login");
+  if (ctx === "no-club") redirect("/lobby");
+  return ctx;
 }
 
 /**
@@ -99,69 +89,10 @@ async function resolveLeagueContext(): Promise<LeagueContext> {
  * null instead of redirecting when the user has no club yet, so the layout
  * can render around lobby pages without bouncing the user.
  */
-async function resolveTryLeagueContext(): Promise<LeagueContext | null> {
-  const session = await auth();
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) return null;
-  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  if (!user) return null;
-  const owned = await db
-    .select({
-      clubId: clubs.id,
-      clubName: clubs.name,
-      leagueId: leagues.id,
-      leagueName: leagues.name,
-    })
-    .from(clubs)
-    .innerJoin(leagues, eq(leagues.id, clubs.leagueId))
-    .where(eq(clubs.ownerUserId, user.id))
-    .orderBy(desc(clubs.createdAt));
-  if (owned.length === 0) return null;
-  const preferred =
-    (user.currentLeagueId &&
-      owned.find((o) => o.leagueId === user.currentLeagueId)) ||
-    owned[0];
-  const [league] = await db
-    .select()
-    .from(leagues)
-    .where(eq(leagues.id, preferred.leagueId))
-    .limit(1);
-  const [userClub] = await db
-    .select()
-    .from(clubs)
-    .where(
-      and(eq(clubs.leagueId, preferred.leagueId), eq(clubs.ownerUserId, user.id)),
-    )
-    .limit(1);
-  if (!league || !userClub) return null;
-  return {
-    user,
-    league,
-    club: userClub,
-    ownedLeagues: owned.map((o) => ({
-      leagueId: o.leagueId,
-      clubId: o.clubId,
-      leagueName: o.leagueName,
-      clubName: o.clubName,
-    })),
-    isCommissioner: league.createdByUserId === user.id,
-  };
+export async function tryLeagueContext(): Promise<LeagueContext | null> {
+  const ctx = await loadContext();
+  return typeof ctx === "string" ? null : ctx;
 }
-
-/**
- * Both resolvers run several queries (user, owned clubs, league, club) and
- * were called independently by the layout AND the page on every single
- * request — so each navigation paid for the whole lookup twice. React's
- * `cache` dedupes them within a request; it does NOT cache across requests,
- * so a player still sees fresh data on every load.
- */
-export const requireLeagueContext = cache(resolveLeagueContext);
-export const tryLeagueContext = cache(resolveTryLeagueContext);
-
-export const getSessionUserId = cache(async function getSessionUserId(): Promise<string | null> {
-  const session = await auth();
-  return (session?.user as { id?: string } | undefined)?.id ?? null;
-});
 
 /**
  * Switch the user's active league. The new id must be one the user owns a

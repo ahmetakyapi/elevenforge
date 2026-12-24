@@ -1,13 +1,21 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { db } from "@/lib/db";
-import { clubs, leagues } from "@/lib/schema";
-import { loadJoinableClubs } from "@/lib/queries/joinable";
+import { leagues } from "@/lib/schema";
+import { loadInvite } from "@/lib/queries/joinable";
 import { joinLeagueByInviteCode } from "@/lib/actions/join-league";
 import { createStarterLeague } from "@/lib/actions/create-league";
+import { rateLimit, tooMany } from "@/lib/rate-limit";
 import { getSessionUserId } from "@/lib/session";
+import { displayNameSchema, inviteCodeSchema, matchTimeSchema, uuidSchema, validate } from "@/lib/validation";
+
+const NO_SESSION = { ok: false as const, error: "Oturumun kapanmış. Yeniden giriş yap." };
+
+/** Kod aramak ve katılmak aynı sayaçtan düşer; kodlar sırayla denenemesin. */
+const codeTries = (userId: string) => rateLimit(`invite:${userId}`, 10, 60_000);
 
 /**
  * Look up a league by its invite code and list the clubs still available.
@@ -18,86 +26,62 @@ import { getSessionUserId } from "@/lib/session";
  */
 export async function previewInvite(input: { inviteCode: string }) {
   const userId = await getSessionUserId();
-  if (!userId) return { ok: false as const, error: "Oturum yok." };
-  const code = input.inviteCode.trim().toUpperCase();
-  const [league] = await db
-    .select()
-    .from(leagues)
-    .where(eq(leagues.inviteCode, code))
-    .limit(1);
-  if (!league) return { ok: false as const, error: "Davet kodu bulunamadı." };
-  if (league.status === "finished") {
-    return { ok: false as const, error: "Bu lig sona ermiş." };
-  }
-  const mine = await db
-    .select({ id: clubs.id })
-    .from(clubs)
-    .where(and(eq(clubs.leagueId, league.id), eq(clubs.ownerUserId, userId)))
-    .limit(1);
-  if (mine.length > 0) {
-    return { ok: false as const, error: "Zaten bu ligdesin." };
-  }
-  const available = await loadJoinableClubs(league.id);
-  if (available.length === 0) {
-    return { ok: false as const, error: "Lig dolu, boş kulüp kalmadı." };
-  }
-  return {
-    ok: true as const,
-    league: {
-      name: league.name,
-      seasonNumber: league.seasonNumber,
-      weekNumber: league.weekNumber,
-      seasonLength: league.seasonLength,
-      matchTime: league.matchTime,
-    },
-    clubs: available,
-  };
+  if (!userId) return NO_SESSION;
+  const code = validate(inviteCodeSchema, input.inviteCode);
+  if (!code.ok) return code;
+  const tried = codeTries(userId);
+  if (!tried.ok) return tooMany(tried.retryAfterMs);
+  return loadInvite(code.data, userId);
 }
 
-export async function joinByInvite(input: {
-  inviteCode: string;
-  clubId?: string;
-  teamName?: string;
-}) {
+const joinSchema = z.object({
+  inviteCode: inviteCodeSchema,
+  clubId: uuidSchema,
+  teamName: displayNameSchema.optional(),
+});
+
+export async function joinByInvite(input: z.input<typeof joinSchema>) {
   const userId = await getSessionUserId();
-  if (!userId) return { ok: false as const, error: "Oturum yok." };
-  const result = await joinLeagueByInviteCode({
-    userId,
-    inviteCode: input.inviteCode,
-    clubId: input.clubId,
-    teamName: input.teamName,
-  });
+  if (!userId) return NO_SESSION;
+  const parsed = validate(joinSchema, input);
+  if (!parsed.ok) return parsed;
+  const tried = codeTries(userId);
+  if (!tried.ok) return tooMany(tried.retryAfterMs);
+  const result = await joinLeagueByInviteCode({ userId, ...parsed.data });
   if (!result.ok) return result;
   revalidatePath("/dashboard");
   revalidatePath("/lobby");
   return result;
 }
 
-export async function createNewLeague(input: {
-  teamName: string;
-  matchTime?: string;
-  visibility?: "private" | "public";
-  accentColor?: string;
-  manualAdvanceEnabled?: boolean;
-}) {
+const newLeagueSchema = z.object({
+  teamName: displayNameSchema,
+  matchTime: matchTimeSchema,
+  manualAdvanceEnabled: z.boolean(),
+});
+
+/** Her yeni lig ~1.600 satır yazar. */
+const MAX_LEAGUES = 3;
+
+export async function createNewLeague(input: z.input<typeof newLeagueSchema>) {
   const userId = await getSessionUserId();
-  if (!userId) return { ok: false as const, error: "Oturum yok." };
-  const teamName = input.teamName.trim();
-  if (teamName.length < 2) {
-    return { ok: false as const, error: "Takım adı çok kısa." };
+  if (!userId) return NO_SESSION;
+  const parsed = validate(newLeagueSchema, input);
+  if (!parsed.ok) return parsed;
+  const [mine] = await db
+    .select({ leagues: count() })
+    .from(leagues)
+    .where(eq(leagues.createdByUserId, userId));
+  if (mine.leagues >= MAX_LEAGUES) {
+    return {
+      ok: false as const,
+      error: `En çok ${MAX_LEAGUES} lig kurabilirsin. Başka liglere kodla katılabilirsin.`,
+    };
   }
-  const matchTime = input.matchTime ?? "21:00";
-  if (!/^\d{1,2}:\d{2}$/.test(matchTime)) {
-    return { ok: false as const, error: "Geçersiz maç saati (HH:MM)." };
-  }
-  const fresh = await createStarterLeague({
-    userId,
-    teamName,
-    matchTime,
-    visibility: input.visibility,
-    accentColor: input.accentColor,
-    manualAdvanceEnabled: input.manualAdvanceEnabled,
-  });
+  // Aynı anda gelen istekler yukarıdaki sayıyı birlikte eski görür.
+  const tried = rateLimit(`league:${userId}`, MAX_LEAGUES, 60 * 60_000);
+  if (!tried.ok) return tooMany(tried.retryAfterMs);
+  const fresh = await createStarterLeague({ userId, ...parsed.data });
   revalidatePath("/dashboard");
   revalidatePath("/lobby");
   return { ok: true as const, ...fresh };

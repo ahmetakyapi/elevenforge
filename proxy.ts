@@ -1,5 +1,8 @@
+import NextAuth from "next-auth";
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
+import { authConfig } from "@/auth.config";
+
+const { auth } = NextAuth(authConfig);
 
 /**
  * Routes reachable without a session. Everything else requires one.
@@ -26,12 +29,16 @@ export default auth((req) => {
 
   if (!isPublic && !isAuthed) {
     const url = new URL("/login", req.url);
-    url.searchParams.set("from", path);
+    url.searchParams.set("from", path + req.nextUrl.search);
     return NextResponse.redirect(url);
   }
-  // Redirect authed users away from the auth pages.
+  // Girişli olan giriş sayfalarını görmez. Davet bağlantısını açtıysa kodu
+  // elinde kulüp seçimine düşer.
   if ((path === "/login" || path === "/register") && isAuthed) {
-    return NextResponse.redirect(new URL("/dashboard", req.url));
+    const code = path === "/register" && req.nextUrl.searchParams.get("kod");
+    const url = new URL(code ? "/lobby" : "/dashboard", req.url);
+    if (code) url.searchParams.set("kod", code);
+    return NextResponse.redirect(url);
   }
   return NextResponse.next();
 });

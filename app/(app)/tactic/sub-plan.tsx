@@ -2,58 +2,116 @@
 
 import { X } from "lucide-react";
 import { useState } from "react";
-import type { Player } from "@/types";
+import { FORMATIONS, slotRating } from "@/lib/formations";
+import { MAX_PLANNED_SUBS, plannedSeats, type SubCondition, type SubPlanItem } from "@/lib/sub-plan";
+import { valueLine, type Draft, type TacticPlayer, type View } from "./sheet";
 import s from "./tactic.module.css";
 
-export type Sub = { minute: number; outId: string; inId: string };
-const blank = (i: number): Sub => ({ minute: 60 + i * 10, outId: "", inId: "" });
-export const threeSubs = (initial: Sub[]) => [0, 1, 2].map((i) => initial[i] ?? blank(i));
-export const filledSubs = (subs: Sub[]) => subs.filter((x) => x.outId && x.inId);
+const CONDITIONS: Array<[SubCondition, string]> = [
+  ["always", "Her Durumda"],
+  ["behind", "Gerideysek"],
+  ["ahead", "Öndeysek"],
+];
 
 /**
- * Maç içi değişiklikler: üç hak, her biri çıkan, giren ve dakika. Motor o
- * dakika gelince kendisi yapar; çıkan oyuncu sonrasında gol atamaz.
+ * Maç içi değişiklikler. Her satır o gün gerçekten olacağı gösterir: çıkacak
+ * oyuncu sakatsa yerinde oynayan, girecek olan kulübede değilse en uygun yedek.
  */
 export function SubPlan({
+  sheet: { formation, lineup, plan },
+  view,
   squad,
-  starterIds,
-  subs,
   onChange,
 }: {
-  squad: Player[];
-  starterIds: Array<string | null>;
-  subs: Sub[];
-  onChange: (subs: Sub[]) => void;
+  sheet: Draft;
+  view: View;
+  squad: TacticPlayer[];
+  onChange: (plan: SubPlanItem[]) => void;
 }) {
-  const set = (i: number, next: Partial<Sub>) => onChange(subs.map((x, n) => (n === i ? { ...x, ...next } : x)));
-  const half = subs.some((x) => !!x.outId !== !!x.inId);
-
-  const inXi = new Set(starterIds);
-  const list = squad.filter((p): p is Player & { id: string } => typeof p.id === "string");
-  const xi = { label: "İlk 11", list: list.filter((p) => inXi.has(p.id)) };
-  const rest = { label: "Yedekler", list: list.filter((p) => !inXi.has(p.id)) };
+  const seats = plannedSeats(plan, view.slots, squad, formation, lineup);
+  const set = (i: number, next: Partial<SubPlanItem>) => onChange(plan.map((x, n) => (n === i ? { ...x, ...next } : x)));
+  const isKeeper = (p: TacticPlayer | null | undefined) => p?.position === "GK";
 
   return (
     <div className={s.plan}>
-      <p data-warn={half || undefined}>
-        {half ? "Yarım kalan değişiklik kaydedilmez, hem çıkanı hem gireni seç." : "Dakika gelince yapılır. Plan yazmazsan yedek kulübesi yorulanı kendisi değiştirir."}
+      <p>
+        {plan.length === 0
+          ? "Yedek kulübesi yorulanı kendisi değiştirir. Kesin istediğin bir değişiklik varsa dakikasıyla ekle."
+          : "Dakikası gelince yapılır. Planda olmayanlara yedek kulübesi bakar."}
       </p>
       <ol>
-        {subs.map((sub, i) => (
-          <li key={i}>
-            <div className={s.planHead}>
-              <MinuteInput value={sub.minute} onChange={(minute) => set(i, { minute })} label={`${i + 1}. değişikliğin dakikası`} />
-              {(sub.outId || sub.inId) && (
-                <button type="button" onClick={() => set(i, blank(i))} aria-label={`${i + 1}. değişikliği temizle`}>
+        {plan.map((item, i) => {
+          const out = view.slots[seats[i]] ?? null;
+          const role = out && FORMATIONS[formation][seats[i]].r;
+          const options = view.bench
+            .filter((p) => isKeeper(p) === isKeeper(out) && !plan.some((x, n) => n !== i && x.inId === p.id))
+            .sort((a, b) => (role ? slotRating(b, role) - slotRating(a, role) : 0));
+          return (
+            <li key={i}>
+              <div className={s.planHead}>
+                <MinuteInput value={item.minute} onChange={(minute) => set(i, { minute })} label={`${i + 1}. değişikliğin dakikası`} />
+                <select
+                  className="input"
+                  aria-label={`${i + 1}. değişiklik ne zaman yapılsın`}
+                  value={item.when}
+                  onChange={(e) => set(i, { when: e.target.value as SubCondition })}
+                >
+                  {CONDITIONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+                <button type="button" onClick={() => onChange(plan.filter((_, n) => n !== i))} aria-label={`${i + 1}. değişikliği sil`}>
                   <X size={18} strokeWidth={1.7} aria-hidden />
                 </button>
+              </div>
+              <label>
+                Çıkan
+                <select
+                  className="input"
+                  aria-label={`${i + 1}. değişiklikte çıkan oyuncu`}
+                  value={out?.id ?? ""}
+                  onChange={(e) => {
+                    const next = view.slots.find((p) => p?.id === e.target.value);
+                    // Kalecinin yerine kaleci, saha oyuncusunun yerine saha oyuncusu girer.
+                    const named = squad.find((p) => p.id === item.inId);
+                    set(i, { outId: e.target.value, inId: named && isKeeper(named) === isKeeper(next) ? item.inId : "" });
+                  }}
+                >
+                  {!out && <option value="">Oyuncu Seç</option>}
+                  {view.slots.map((p, slot) =>
+                    p && (slot === seats[i] || !seats.includes(slot)) ? (
+                      <option key={p.id} value={p.id}>{valueLine(p, FORMATIONS[formation][slot].r)}</option>
+                    ) : null,
+                  )}
+                </select>
+              </label>
+              {out && role ? (
+                <label>
+                  Giren
+                  <select
+                    className="input"
+                    aria-label={`${i + 1}. değişiklikte giren oyuncu`}
+                    value={options.some((p) => p.id === item.inId) ? item.inId : ""}
+                    onChange={(e) => set(i, { inId: e.target.value })}
+                  >
+                    <option value="">En Uygun Yedek</option>
+                    {options.map((p) => <option key={p.id} value={p.id}>{valueLine(p, role)}</option>)}
+                  </select>
+                </label>
+              ) : (
+                <p data-warn>Çıkan oyuncuyu seçmezsen bu satır kaydedilmez.</p>
               )}
-            </div>
-            <PlayerSelect value={sub.outId} label="Çıkan Oyuncu" groups={[xi, rest]} onChange={(outId) => set(i, { outId })} />
-            <PlayerSelect value={sub.inId} label="Giren Oyuncu" groups={[rest, xi]} onChange={(inId) => set(i, { inId })} />
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ol>
+      {plan.length < MAX_PLANNED_SUBS && (
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => onChange([...plan, { minute: Math.min(85, 60 + plan.length * 10), outId: "", inId: "", when: "always" }])}
+        >
+          Değişiklik Ekle
+        </button>
+      )}
     </div>
   );
 }
@@ -83,32 +141,5 @@ function MinuteInput({ value, onChange, label }: { value: number; onChange: (n: 
       />
       dakika
     </span>
-  );
-}
-
-function PlayerSelect({
-  value,
-  label,
-  groups,
-  onChange,
-}: {
-  value: string;
-  label: string;
-  groups: Array<{ label: string; list: Array<Player & { id: string }> }>;
-  onChange: (id: string) => void;
-}) {
-  return (
-    <select className="input" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{label}</option>
-      {groups.map((g) => (
-        <optgroup key={g.label} label={g.label}>
-          {g.list.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.n}, {p.ovr}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
   );
 }

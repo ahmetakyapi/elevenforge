@@ -8,6 +8,7 @@ import { StatViews } from "./stat-views";
 import s from "./stats.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "İstatistik" };
 
 const FREE_KIT = { color: "#64748b", color2: "#e2e8f0", short: "—" };
 

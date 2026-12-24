@@ -1,22 +1,20 @@
 /**
- * Keep every stored market value on the current curve.
+ * Yazılı her piyasa değerini güncel eğriye oturtur.
  *
- * `players.market_value_cents` is written when a player is created, trains or
- * ages. Whenever the curve in lib/economy.ts changes, rows nobody has touched
- * since keep last month's price, so a keeper who trained yesterday and one who
- * did not were quoted on two different scales. This compares each row with the
- * curve and rewrites only the ones that differ: the first run after a change
- * moves the league over, every later run finds nothing to do.
+ * `players.market_value_cents` oyuncu yaratılırken, gelişirken ya da yaşlanırken
+ * yazılır. lib/economy.ts içindeki eğri değişince o günden beri dokunulmamış
+ * satırlar eski ölçekte kalır, aynı iki kaleci iki ayrı fiyattan görünürdü.
+ * Burada her satır eğriyle karşılaştırılır, yalnız farklı olanlar yazılır:
+ * değişiklikten sonraki ilk çalışma ligi taşır, sonrakiler iş bulamaz.
  */
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { updateRows, type Exec } from "@/lib/db-batch";
 import { marketValueCents } from "@/lib/economy";
 import { players } from "@/lib/schema";
 
-const CHUNK = 200;
-
-export async function repriceDriftedPlayers(leagueId: string): Promise<number> {
-  const rows = await db
+export async function repriceDriftedPlayers(leagueId: string, exec: Exec = db): Promise<number> {
+  const rows = await exec
     .select({
       id: players.id,
       overall: players.overall,
@@ -27,33 +25,9 @@ export async function repriceDriftedPlayers(leagueId: string): Promise<number> {
     })
     .from(players)
     .where(eq(players.leagueId, leagueId));
-
-  const drifted = rows
-    .map((p) => ({
-      id: p.id,
-      from: Number(p.value),
-      to: marketValueCents(p.overall, p.potential, p.age, p.position),
-    }))
-    .filter((p) => p.from !== p.to);
-
-  for (let i = 0; i < drifted.length; i += CHUNK) {
-    const chunk = drifted.slice(i, i + CHUNK);
-    await db
-      .update(players)
-      .set({
-        marketValueCents: sql`CASE ${sql.join(
-          chunk.map(
-            (p) => sql`WHEN ${players.id} = ${p.id} THEN ${p.to}::bigint`,
-          ),
-          sql` `,
-        )} ELSE ${players.marketValueCents} END`,
-      })
-      .where(
-        inArray(
-          players.id,
-          chunk.map((p) => p.id),
-        ),
-      );
-  }
-  return drifted.length;
+  const drifted = rows.flatMap((p) => {
+    const value = marketValueCents(p.overall, p.potential, p.age, p.position);
+    return Number(p.value) === value ? [] : [{ id: p.id, marketValueCents: value }];
+  });
+  return updateRows(exec, players, drifted, ["marketValueCents"]);
 }

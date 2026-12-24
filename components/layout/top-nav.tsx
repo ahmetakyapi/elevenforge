@@ -7,6 +7,7 @@ import type { KitClub } from "@/components/ui/crest";
 import { ClubMenu, type OwnedLeague } from "./club-menu";
 import { NAV_SECTIONS, navTransition, sectionOf } from "./nav-items";
 import s from "./shell.module.css";
+import { euroM } from "@/lib/utils";
 
 export function TopNav({
   owned,
@@ -23,7 +24,7 @@ export function TopNav({
 }) {
   const pathname = usePathname();
   const active = sectionOf(pathname);
-  const balance = balanceCents !== null ? `€${(balanceCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M` : null;
+  const balance = balanceCents !== null ? euroM(balanceCents) : null;
 
   return (
     <header className={s.bar} style={{ viewTransitionName: "site-header" }}>

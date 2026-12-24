@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
 import { TopNav } from "@/components/layout/top-nav";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
+import { LeagueTick } from "@/components/league-tick";
 import { ToastProvider } from "@/components/ui/toast";
 import { FooterCredit } from "@/components/layout/footer-credit";
+import { leagueClock } from "@/lib/queries/league-clock";
 import { tryLeagueContext } from "@/lib/session";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const ctx = await tryLeagueContext();
+  const clock = ctx ? await leagueClock(ctx.league.id) : null;
   return (
     <ToastProvider>
       {/* A column, so the footer sits at the bottom of the window on short
@@ -34,6 +37,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <main data-page-enter style={{ flex: "1 0 auto" }}>
           {children}
         </main>
+        {clock && <LeagueTick matchAt={clock.matchAt?.getTime() ?? null} nextAt={clock.nextAt?.getTime() ?? null} />}
         <FooterCredit />
         <MobileBottomNav />
       </div>

@@ -1,81 +1,44 @@
 /**
- * Inactive-manager takeover.
+ * Bir süredir girmeyen menajerin kulübü.
  *
- * In a 10-12 person league somebody always stops logging in. Before this,
- * their club simply froze: same lineup every week, no transfers, an easy
- * three points for whoever played them, and a squad that rotted as contracts
- * expired. That distorts the whole table.
+ * On on iki kişilik ligde bir kişi mutlaka ara verir. Kulübü donarsa sakatı
+ * sahaya çıkar, rakiplerine bedava puan dağıtır ve bütün tablo bozulur. Bu yüzden
+ * beş gün girmeyenin yerine yardımcı antrenör geçer.
  *
- * So after a grace period the AI takes over the club and plays it properly.
- * The moment the human logs back in, control returns to them — nothing is
- * taken away permanently, and their squad is in better shape than they left
- * it.
+ * Yardımcı yalnız takımı sahaya çıkarır (lib/ai/manager.ts): oyuncu satmaz,
+ * para harcamaz, taktiği değiştirmez. Menajer döndüğü an her şeyi bıraktığı
+ * gibi bulur.
  */
-import { and, eq, isNotNull, lt, or, isNull } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { clubs, feedEvents, users } from "@/lib/schema";
+import { execRows } from "@/lib/db-batch";
 
-/** Days without a login before the assistant manager steps in. */
-export const INACTIVITY_DAYS = 5;
+/** Yardımcı antrenör devreye girmeden geçen gün. */
+const INACTIVITY_DAYS = 5;
 
-export async function syncInactiveManagers(opts: { leagueId?: string } = {}) {
-  const cutoff = new Date(Date.now() - INACTIVITY_DAYS * 24 * 3600 * 1000);
-
-  // Clubs whose owner has gone quiet.
-  //
-  // `lastLoginAt` is null until the manager's first dashboard load, so
-  // treating null as "inactive" handed a brand-new club to the assistant the
-  // moment it was created — before the owner had a chance to open the game
-  // once. Fall back to the account's creation time instead, so the grace
-  // period is measured from signup.
-  const stale = await db
-    .select({ clubId: clubs.id, leagueId: clubs.leagueId, clubName: clubs.name })
-    .from(clubs)
-    .innerJoin(users, eq(users.id, clubs.ownerUserId))
-    .where(
-      and(
-        eq(clubs.aiManaged, false),
-        eq(clubs.isBot, false),
-        isNotNull(clubs.ownerUserId),
-        or(
-          and(isNotNull(users.lastLoginAt), lt(users.lastLoginAt, cutoff)),
-          and(isNull(users.lastLoginAt), lt(users.createdAt, cutoff)),
-        ),
-        ...(opts.leagueId ? [eq(clubs.leagueId, opts.leagueId)] : []),
-      ),
-    );
-
-  for (const row of stale) {
-    const claimed = await db
-      .update(clubs)
-      .set({ aiManaged: true })
-      .where(and(eq(clubs.id, row.clubId), eq(clubs.aiManaged, false)))
-      .returning();
-    if (claimed.length === 0) continue;
-    await db.insert(feedEvents).values({
-      leagueId: row.leagueId,
-      clubId: row.clubId,
-      eventType: "morale",
-      text: `${row.clubName} geçici olarak yardımcı antrenöre emanet edildi — menajer döndüğünde kontrol ona geçecek.`,
-    });
-  }
-
-  return { takenOver: stale.length };
-}
-
-/**
- * Hand a club back the moment its owner logs in. Called from the login
- * streak tick, which already runs on every dashboard load.
- */
-export async function releaseClubToOwner(userId: string): Promise<void> {
-  await db
-    .update(clubs)
-    .set({ aiManaged: false })
-    .where(
-      and(
-        eq(clubs.ownerUserId, userId),
-        eq(clubs.aiManaged, true),
-        eq(clubs.isBot, false),
-      ),
-    );
+export async function syncInactiveManagers(
+  opts: { leagueId?: string } = {},
+): Promise<{ takenOver: number }> {
+  // Hiç girmemiş hesapta süre kayıttan sayılır: yeni kurulan kulüp, sahibi
+  // oyunu açamadan elinden alınmaz.
+  const cutoff = new Date(Date.now() - INACTIVITY_DAYS * 24 * 3600 * 1000).toISOString();
+  const inLeague = opts.leagueId ? sql`AND clubs.league_id = ${opts.leagueId}::uuid` : sql``;
+  const [row] = await execRows<{ n: number }>(
+    db,
+    sql`WITH away AS (
+      UPDATE clubs SET ai_managed = true
+      FROM users
+      WHERE users.id = clubs.owner_user_id AND NOT clubs.ai_managed AND NOT clubs.is_bot ${inLeague}
+        AND COALESCE(users.last_login_at, users.created_at) < ${cutoff}::timestamptz
+      RETURNING clubs.id, clubs.league_id, clubs.name
+    ),
+    told AS (
+      INSERT INTO feed_events (league_id, club_id, event_type, text)
+      SELECT league_id, id, 'morale',
+        name || ' menajeri bir süredir yok. O dönene kadar takımı yardımcı antrenör sahaya çıkarıyor.'
+      FROM away
+    )
+    SELECT count(*)::int AS n FROM away`,
+  );
+  return { takenOver: Number(row?.n ?? 0) };
 }

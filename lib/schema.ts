@@ -659,6 +659,7 @@ export const playersRelations = relations(players, ({ one }) => ({
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type League = typeof leagues.$inferSelect;
+export type TransferHistory = typeof transferHistory.$inferSelect;
 export type Club = typeof clubs.$inferSelect;
 export type DBPlayer = typeof players.$inferSelect;
 export type Fixture = typeof fixtures.$inferSelect;
@@ -807,6 +808,15 @@ export const seasonHistory = pgTable(
 );
 
 export type SeasonHistoryRow = typeof seasonHistory.$inferSelect;
+
+/**
+ * `top_scorer_json`: kulübün o sezonki golcüsü ve kadronun yeni sezona hangi
+ * güçle girdiği. İkincisi "bu sezon +3" demek için.
+ */
+export type SeasonMemo = {
+  scorer: { name: string; goals: number } | null;
+  squad: Record<string, number>;
+};
 
 // ─── Job run markers ──────────────────────────────────────────────
 // One row per global scheduled job. `runDailyTraining` heals injuries, regens

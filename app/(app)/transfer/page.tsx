@@ -5,6 +5,7 @@ import { loadOffers } from "@/lib/queries/offers";
 import TransferUi from "./transfer-ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Transfer Pazarı" };
 
 export default async function TransferPage({
   searchParams,

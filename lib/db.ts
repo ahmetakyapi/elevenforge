@@ -32,7 +32,9 @@ function createDb(): DB {
   if (DATABASE_URL && /^postgres(ql)?:\/\//.test(DATABASE_URL)) {
     // Neon serverless (or any Postgres). WebSocket shim needed in Node.
     neonConfig.webSocketConstructor = ws as unknown as typeof WebSocket;
-    const pool = new Pool({ connectionString: DATABASE_URL });
+    const pool = new Pool({ connectionString: DATABASE_URL, idleTimeoutMillis: 60_000 });
+    // Boşta kopan bağlantı bütün süreci düşürmesin; sıradaki sorgu yenisini açar.
+    pool.on("error", (err: Error) => console.warn("[db] boşta bağlantı koptu:", err.message));
     return drizzleNeon(pool, { schema });
   }
 

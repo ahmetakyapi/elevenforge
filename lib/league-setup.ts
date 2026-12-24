@@ -21,26 +21,25 @@ import type { players } from "@/lib/schema";
  * Secondary roles for players the packs do not describe well enough.
  *
  * The pack data carries one role per player because that is what the source
- * lists. These are the ones whose real game is wider than a single slot, and
- * getting them right is what lets the line-up resolver put a full-back at
- * centre-half without the out-of-position penalty.
+ * lists. These are the ones whose real game is known; everyone else's is
+ * derived from who he is (secondaryRolesOf in lib/formations.ts). Names must
+ * match the pack letter for letter.
  */
 const HAND_SECONDARY: Record<string, string[]> = {
   "Milan Škriniar": ["LB"],
   "Nélson Semedo": ["CB"],
   "Mert Müldür": ["CB"],
-  "Jayden Oosterwolde": ["CB", "LW"],
+  "Jayden Oosterwolde": ["LB", "LW"],
   "Archie Brown": ["LW"],
   "N'Golo Kanté": ["CM"],
-  "Mateo Guendouzi": ["CDM", "AM"],
-  "İsmail Yüksek": ["CDM", "AM"],
+  "Mattéo Guendouzi": ["CDM", "AM"],
+  "İsmail Yüksek": ["CM", "AM"],
   Fred: ["CDM"],
   "Marco Asensio": ["RW", "LW"],
-  "Oğuz Aydın": ["LW", "AM"],
   "Kerem Aktürkoğlu": ["RW", "ST"],
-  Talisca: ["AM", "CF"],
+  Talisca: ["CF"],
   "Dorgeles Nene": ["CF"],
-  "Sidiki Cherif": ["CF"],
+  "Sidiki Chérif": ["CF"],
 };
 
 /** What a club is worth on the day the league is created, by pack order. */

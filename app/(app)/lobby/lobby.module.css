@@ -64,9 +64,11 @@
 .clubInfo { font-size: 14px; line-height: 1.45; color: var(--muted); }
 .power { text-align: right; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .power small { display: block; margin-top: 2px; font-size: 14px; font-weight: 500; color: var(--muted); }
-.confirm { position: sticky; bottom: 16px; z-index: 5; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 240px) auto; align-items: center; gap: 14px; margin-top: -84px; padding: 14px 16px; border-radius: 18px; background: var(--raised); box-shadow: var(--shadow-pop); }
+.confirm { position: sticky; bottom: 16px; z-index: 5; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; margin-top: -84px; padding: 14px 16px; border-radius: 18px; background: var(--raised); box-shadow: var(--shadow-pop); }
 .confirm b { display: block; font-size: 16px; font-weight: 700; }
 .confirm span { font-size: 14px; color: var(--muted); }
+.rename { display: flex; align-items: center; gap: 10px; font-size: 14px; white-space: nowrap; color: var(--muted); }
+.rename input { width: 220px; background: var(--bg); }
 
 @media (max-width: 860px) {
   .create { grid-template-columns: minmax(0, 1fr); gap: 16px; }
@@ -96,6 +98,7 @@
   .clubs { padding-bottom: 150px; }
   /* Telefonda gövde kendisi kayan kutudur (globals.css), sticky tutunmaz. */
   .confirm { position: fixed; left: 10px; right: 10px; bottom: calc(80px + env(safe-area-inset-bottom)); margin-top: 0; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; }
-  .confirm input { grid-column: 1 / -1; grid-row: 2; }
+  .rename { grid-column: 1 / -1; grid-row: 2; }
+  .rename input { flex: 1; min-width: 0; }
   .confirm div span { display: none; }
 }

@@ -1,58 +1,40 @@
 "use server";
 
 /**
- * Place, raise or withdraw a bid on an auctioned listing.
+ * Açık artırmaya teklif verme, yükseltme ve çekme.
  *
- * NOTHING IS CHARGED HERE. A bid is a row; the money moves once, when
- * resolveTransferBids awards the player. That is what lets several clubs bid
- * on the same player without the game holding funds it might have to give
- * back, and it is why the affordability check at award time (a guarded
- * `debitClub`) is the one that actually decides the winner.
- *
- * The check below is therefore advisory, not a guarantee: a club that bids
- * €40M and spends it before the auction closes simply loses to the next bid.
- * Refusing an unaffordable bid up front is still worth doing — it catches the
- * mistake while the manager can still act on it.
+ * Burada para alınmaz. Teklif bir satırdır; para bir kez, artırma kapanınca el
+ * değiştirir (lib/jobs/bids.ts). Bütçe kontrolü bu yüzden öğüttür: teklifini
+ * verip parasını başka yere harcayan kulüp, sırasını bir sonraki teklife bırakır.
  */
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { players, transferBids, transferListings } from "@/lib/schema";
+import { pushTransfer } from "@/lib/push-dispatch";
+import { clubs, players, transferBids, transferListings } from "@/lib/schema";
 import { requireLeagueContext } from "@/lib/session";
-import { MAX_LISTING_MULTIPLIER } from "@/lib/economy";
-import {
-  transferWindow,
-  windowClosedError,
-} from "@/lib/transfer-window";
+import { LEADER_LOCK_MS, listingBand, nextBid, openingBid } from "@/lib/transfer-rules";
+import { transferWindow, windowClosedError } from "@/lib/transfer-window";
+import { euroM } from "@/lib/utils";
+import { euroAmountSchema, uuidSchema, validate, type ActionFailure } from "@/lib/validation";
 
-const bidSchema = z.object({
-  listingId: z.string().uuid(),
-  amountEur: z.number().int().positive().max(1_000_000_000),
-});
+const refuse = (error: string): ActionFailure => ({ ok: false, error });
 
-export async function placeBid(input: {
-  listingId: string;
-  amountEur: number;
-}) {
-  const parsed = bidSchema.safeParse(input);
-  if (!parsed.success) {
-    return { ok: false as const, error: "Geçersiz teklif." };
-  }
+const amount = (bid: { amountCents: number }) => Number(bid.amountCents);
+
+export async function placeBid(input: { listingId: string; amountEur: number }) {
   const ctx = await requireLeagueContext();
-  // Transfer window. Actions that ACQUIRE or LIST a player are gated; actions
-  // that unwind a commitment (withdrawing a listing, a bid or an offer) stay
-  // open, because trapping someone in a deal they no longer want is not what
-  // a closed window means.
-  {
-    const w = transferWindow(ctx.league);
-    if (!w.open) return windowClosedError(w) as { ok: false; error: string };
-  }
-  const amountCents = parsed.data.amountEur * 100;
+  const market = transferWindow(ctx.league);
+  if (!market.open) return windowClosedError(market);
+  const parsed = validate(z.object({ listingId: uuidSchema, amountEur: euroAmountSchema }), input);
+  if (!parsed.ok) return parsed;
+  const amountCents = Math.round(parsed.data.amountEur * 100);
 
-  const [listing] = await db
-    .select()
+  const [row] = await db
+    .select({ listing: transferListings, value: players.marketValueCents, name: players.name })
     .from(transferListings)
+    .innerJoin(players, eq(players.id, transferListings.playerId))
     .where(
       and(
         eq(transferListings.id, parsed.data.listingId),
@@ -60,122 +42,117 @@ export async function placeBid(input: {
         eq(transferListings.status, "active"),
       ),
     );
-  if (!listing) {
-    return { ok: false as const, error: "Bu ilan artık aktif değil." };
-  }
+  if (!row) return refuse("Bu ilan artık aktif değil.");
+  const { listing } = row;
   if (listing.bidsCloseAt === null) {
-    return { ok: false as const, error: "Bu ilan sabit fiyatlı. Doğrudan satın alabilirsin." };
+    return refuse("Bu ilan sabit fiyatlı. Doğrudan satın alabilirsin.");
   }
-  if (listing.bidsCloseAt.getTime() <= Date.now()) {
-    return { ok: false as const, error: "Teklif süresi doldu." };
+  if (listing.bidsCloseAt.getTime() <= Date.now()) return refuse("Teklif süresi doldu.");
+  if (listing.sellerClubId === ctx.club.id) return refuse("Kendi oyuncuna teklif veremezsin.");
+  if (amountCents < openingBid(Number(listing.priceCents))) {
+    return refuse(
+      `Açılış fiyatı ${euroM(Number(listing.priceCents))}. Altında teklif veremezsin.`,
+    );
   }
-  if (listing.sellerClubId === ctx.club.id) {
-    return { ok: false as const, error: "Kendi oyuncuna teklif veremezsin." };
-  }
-  if (amountCents < listing.priceCents) {
-    return {
-      ok: false as const,
-      error: `Açılış fiyatı €${(listing.priceCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M. Altında teklif veremezsin.`,
-    };
-  }
-
-  const [player] = await db
-    .select()
-    .from(players)
-    .where(eq(players.id, listing.playerId));
-  if (!player) {
-    return { ok: false as const, error: "Oyuncu bulunamadı." };
-  }
-  // The same band that caps a listing price caps a bid. Without it a manager
-  // could park an absurd figure on a rival's auction purely to deny it, then
-  // let the debit fail at award — costing nothing and wasting everyone's time.
-  const ceiling = Math.round(
-    Number(player.marketValueCents) * MAX_LISTING_MULTIPLIER,
-  );
+  // İlanı sınırlayan aralık teklifi de sınırlar: ödeyemeyeceği bir rakamla
+  // rakibinin önünü kesip sonra vazgeçmek kimseye açık olmasın.
+  const ceiling = listingBand(Number(row.value)).max;
   if (amountCents > ceiling) {
-    return {
-      ok: false as const,
-      error: `Bu oyuncu için en fazla €${(ceiling / 100 / 1_000_000).toFixed(1).replace(".", ",")}M teklif verebilirsin.`,
-    };
+    return refuse(`Bu oyuncu için en fazla ${euroM(ceiling)} teklif verebilirsin.`);
   }
-  if (ctx.club.balanceCents < amountCents) {
-    return { ok: false as const, error: "Bütçen bu teklifi karşılamıyor." };
-  }
+  if (ctx.club.balanceCents < amountCents) return refuse("Bütçen bu teklifi karşılamıyor.");
 
-  // An auction only means something if a bid beats the last one. Without this
-  // a manager could "raise" to less than he had already offered, or enter
-  // below the leader and wonder why he lost.
-  const live = await db
-    .select({ amount: transferBids.amountCents })
+  const bids = await db
+    .select()
     .from(transferBids)
     .where(
       and(
         eq(transferBids.listingId, listing.id),
-        eq(transferBids.status, "active"),
-      ),
-    );
-  const top = live.reduce((m, r) => Math.max(m, Number(r.amount)), 0);
-  if (amountCents <= top) {
-    return {
-      ok: false as const,
-      error: `En yüksek teklif €${(top / 100 / 1_000_000).toFixed(1).replace(".", ",")}M. Üstüne çıkmalısın.`,
-    };
-  }
-
-  // One live bid per club per listing is a partial unique index, so raising is
-  // an update. Following the repo's precedent for partial indexes
-  // (offers_one_pending_per_target), the conflict is handled by trying the
-  // update first rather than by ON CONFLICT — a partial index needs its
-  // predicate repeated in the conflict target, which Drizzle expresses awkwardly
-  // and which fails at runtime rather than at compile time when omitted.
-  const raised = await db
-    .update(transferBids)
-    .set({ amountCents })
-    .where(
-      and(
-        eq(transferBids.listingId, listing.id),
-        eq(transferBids.bidderClubId, ctx.club.id),
-        eq(transferBids.status, "active"),
+        inArray(transferBids.status, ["active", "withdrawn"]),
       ),
     )
-    .returning();
+    .orderBy(desc(transferBids.amountCents));
+  const top = bids.find((b) => b.status === "active");
+  // Tavana ulaşan artırmada aynı rakam da kabul edilir: önce veren öndedir,
+  // ikinci teklif sırada bekler. Yoksa tavanı ilk yazan herkesi dışarıda bırakıyordu.
+  const joinsAtCeiling =
+    top && amount(top) >= ceiling && amountCents === ceiling && top.bidderClubId !== ctx.club.id;
+  const least = top ? Math.min(ceiling, nextBid(amount(top))) : 0;
+  if (top && amountCents < least && !joinsAtCeiling) {
+    return refuse(`En yüksek teklif ${euroM(amount(top))}. En az ${euroM(least)} vermelisin.`);
+  }
+  const pulled = bids.find((b) => b.status === "withdrawn" && b.bidderClubId === ctx.club.id);
+  if (pulled && amountCents < amount(pulled)) {
+    return refuse(
+      `Geri çektiğin teklif ${euroM(amount(pulled))} idi. Yeni teklifin ondan düşük olamaz.`,
+    );
+  }
 
+  // Kulübün ilan başına tek canlı teklifi olur (kısmi tekil dizin): yükseltmek
+  // güncellemedir. Sıra yeni rakamın verildiği andan başlar.
+  const mine = and(
+    eq(transferBids.listingId, listing.id),
+    eq(transferBids.bidderClubId, ctx.club.id),
+    eq(transferBids.status, "active"),
+  );
+  const placed = { amountCents, createdAt: new Date() };
+  const raised = await db.update(transferBids).set(placed).where(mine).returning();
   if (raised.length === 0) {
-    try {
-      await db.insert(transferBids).values({
+    const entered = await db
+      .insert(transferBids)
+      .values({
         leagueId: ctx.league.id,
         listingId: listing.id,
         bidderClubId: ctx.club.id,
-        amountCents,
-      });
-    } catch {
-      return { ok: false as const, error: "Teklif kaydedilemedi, tekrar dene." };
-    }
+        ...placed,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (entered.length === 0) return refuse("Teklif kaydedilemedi, tekrar dene.");
   }
 
+  if (top && top.bidderClubId !== ctx.club.id && amountCents > amount(top)) {
+    const [passed] = await db
+      .select({ owner: clubs.ownerUserId })
+      .from(clubs)
+      .where(eq(clubs.id, top.bidderClubId));
+    await pushTransfer({
+      userId: passed?.owner,
+      title: "Teklifin Geçildi",
+      body: `${row.name} için yeni en yüksek teklif ${euroM(amountCents)}.`,
+    });
+  }
   revalidatePath("/transfer");
   return { ok: true as const, raised: raised.length > 0 };
 }
 
 export async function withdrawBid(listingId: string) {
-  const parsed = z.string().uuid().safeParse(listingId);
-  if (!parsed.success) return { ok: false as const, error: "Geçersiz ilan." };
   const ctx = await requireLeagueContext();
+  const id = validate(uuidSchema, listingId);
+  if (!id.ok) return id;
+
+  const [[listing], bids] = await Promise.all([
+    db.select().from(transferListings).where(eq(transferListings.id, id.data)),
+    db
+      .select()
+      .from(transferBids)
+      .where(and(eq(transferBids.listingId, id.data), eq(transferBids.status, "active")))
+      .orderBy(desc(transferBids.amountCents), transferBids.createdAt),
+  ]);
+  const mine = bids.find((b) => b.bidderClubId === ctx.club.id);
+  if (!listing || !mine) return refuse("Geri çekilecek teklifin yok.");
+  // Son gün çekilen lider rakiplerini kaçırıp açılış fiyatına yeniden giriyordu.
+  const closesIn = (listing.bidsCloseAt?.getTime() ?? Infinity) - Date.now();
+  if (bids[0].id === mine.id && closesIn < LEADER_LOCK_MS) {
+    return refuse("En yüksek teklif senin. Son 24 saatte geri çekemezsin.");
+  }
 
   const pulled = await db
     .update(transferBids)
     .set({ status: "withdrawn" })
-    .where(
-      and(
-        eq(transferBids.listingId, parsed.data),
-        eq(transferBids.bidderClubId, ctx.club.id),
-        eq(transferBids.status, "active"),
-      ),
-    )
+    .where(and(eq(transferBids.id, mine.id), eq(transferBids.status, "active")))
     .returning();
-  if (pulled.length === 0) {
-    return { ok: false as const, error: "Geri çekilecek teklifin yok." };
-  }
+  if (pulled.length === 0) return refuse("Geri çekilecek teklifin yok.");
   revalidatePath("/transfer");
   return { ok: true as const };
 }

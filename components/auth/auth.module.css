@@ -19,7 +19,8 @@
 .field { display: grid; gap: 7px; font-size: 14.5px; font-weight: 600; }
 .field > small { font-size: 13.5px; font-weight: 500; color: var(--muted); }
 .field > small[data-bad] { color: var(--danger); }
-.fields :global(.input) { width: 100%; background: var(--panel); min-height: 48px; font-size: 16px; }
+.fields :global(.input) { width: 100%; min-height: 48px; font-size: 16px; }
+.side :global(.input) { background: var(--panel); }
 .password { position: relative; }
 .password :global(.input) { padding-right: 52px; }
 .password button {
@@ -29,8 +30,8 @@
 @media (hover: hover) { .password button:hover { color: var(--text); } }
 .team { display: grid; grid-template-columns: 60px 1fr; gap: 16px; align-items: center; }
 .crest { display: grid; place-items: center; height: 74px; }
-.code { font-family: ui-monospace, Menlo; letter-spacing: 0.22em; text-transform: uppercase; }
-.code::placeholder { font-family: var(--font-manrope); letter-spacing: 0; text-transform: none; }
+.code { letter-spacing: 0.22em; text-transform: uppercase; }
+.code::placeholder { letter-spacing: 0; text-transform: none; }
 .error {
   padding: 12px 14px; border-radius: 12px; font-size: 14.5px; line-height: 1.45; color: var(--danger);
   background: color-mix(in oklab, var(--danger) 10%, transparent);

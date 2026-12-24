@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Check, ChevronDown, LogOut, Menu, Settings, User2, Users2, Wallet } from "lucide-react";
+import { Check, ChevronDown, KeyRound, LogOut, Menu, Settings, TriangleAlert, User2, Users2, Wallet } from "lucide-react";
 import { signOutAction } from "@/app/(app)/session-actions";
 import { switchLeagueAction } from "@/app/(app)/switch-league-action";
 import { PushSubscribeButton } from "@/components/push-subscribe";
 import { AppearanceControls } from "@/components/tweaks/tweaks-panel";
 import { CrestMark, type KitClub } from "@/components/ui/crest";
+import { useToast } from "@/components/ui/toast";
+import { UNREACHABLE } from "@/lib/online";
+import { PasswordDialog } from "./password-dialog";
 import s from "./shell.module.css";
 
 export type OwnedLeague = { leagueId: string; clubId: string; leagueName: string; clubName: string };
@@ -38,9 +41,10 @@ export function ClubMenu({
   balance: string | null;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [pending, startTransition] = useTransition();
+  const toast = useToast();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -80,10 +84,11 @@ export function ClubMenu({
 
   const switchTo = (id: string) =>
     startTransition(async () => {
-      const res = await switchLeagueAction({ leagueId: id });
-      if (!res.ok) return;
+      const res = await switchLeagueAction({ leagueId: id }).catch(() => UNREACHABLE);
       setOpen(false);
-      router.refresh();
+      if (!res.ok) {
+        toast({ icon: <TriangleAlert size={18} />, title: "Lig açılamadı", body: res.error, accent: "var(--danger)" });
+      }
     });
 
   return (
@@ -137,10 +142,23 @@ export function ClubMenu({
             </nav>
             <div className={s.prefs}>
               <AppearanceControls />
-              <PushSubscribeButton full />
+              <PushSubscribeButton />
             </div>
+            <button
+              type="button"
+              className={s.item}
+              onClick={() => {
+                // Bu satır menüyle birlikte gider; pencere kapanınca odak düğmeye dönsün.
+                trigger.current?.focus();
+                setOpen(false);
+                setPasswordOpen(true);
+              }}
+            >
+              <KeyRound size={16} strokeWidth={1.7} aria-hidden />
+              Şifreyi Değiştir
+            </button>
             <form action={signOutAction}>
-              <button type="submit" className={s.out}>
+              <button type="submit" className={`${s.item} ${s.out}`}>
                 <LogOut size={16} strokeWidth={1.7} aria-hidden />
                 Çıkış Yap
               </button>
@@ -148,6 +166,7 @@ export function ClubMenu({
           </div>
         </>
       )}
+      {passwordOpen && <PasswordDialog onClose={() => setPasswordOpen(false)} />}
     </div>
   );
 }

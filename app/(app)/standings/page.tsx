@@ -3,11 +3,12 @@ import { SectionTitle } from "@/components/layout/section-title";
 import { LiveRefresh } from "@/components/dashboard-auto-refresh";
 import { CrestMark } from "@/components/ui/crest";
 import { requireLeagueContext } from "@/lib/session";
-import { loadDashboardData } from "@/lib/queries/dashboard";
-import { PROMOTION_SLOTS } from "@/lib/jobs/promotion";
+import { loadStandings } from "@/lib/queries/dashboard";
+import { PROMOTION_SLOTS } from "@/lib/season-rules";
 import s from "./standings.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Puan Durumu" };
 
 const PRIZE_SLOTS = 4;
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
@@ -16,13 +17,13 @@ const RESULT = { W: "galibiyet", D: "beraberlik", L: "mağlubiyet" } as const;
 
 export default async function StandingsPage() {
   const ctx = await requireLeagueContext();
-  const d = await loadDashboardData(ctx);
+  const rows = await loadStandings(ctx);
 
   // Bands are derived from the division, never fixed: the top flight pays its
   // first four, the second tier promotes PROMOTION_SLOTS, and the drop zone is
   // the bottom PROMOTION_SLOTS of whatever size the table is.
-  const rows = d.standings;
-  const isTopFlight = d.division.number === 1;
+  const isTopFlight = ctx.club.division === 1;
+  const divisionName = isTopFlight ? "Süper Lig" : "1. Lig";
   const upTo = isTopFlight ? PRIZE_SLOTS : PROMOTION_SLOTS;
   const downFrom = isTopFlight ? rows.length - PROMOTION_SLOTS + 1 : Infinity;
   const started = rows.some((r) => r.p > 0);
@@ -33,7 +34,7 @@ export default async function StandingsPage() {
   const chaser = rows[upTo];
   const mine =
     at < 0 || !started
-      ? `${d.division.name}, sezon ${d.leagueInfo.seasonNumber}`
+      ? `${divisionName}, sezon ${ctx.league.seasonNumber}`
       : at < upTo
         ? `${at + 1}. sıradasın${chaser ? `, ${line} ${rows[at].pts - chaser.pts} puan içindesin` : ""}`
         : `${at + 1}. sıradasın, ${line} ${rows[upTo - 1].pts - rows[at].pts} puan gerisindesin`;
@@ -45,7 +46,7 @@ export default async function StandingsPage() {
 
       <div className={`glass ${s.table}`}>
         <table>
-          <caption className="sr-only">{d.division.name} puan durumu</caption>
+          <caption className="sr-only">{divisionName} puan durumu</caption>
           <thead>
             <tr>
               <th scope="col">

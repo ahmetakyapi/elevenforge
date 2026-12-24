@@ -1,3 +1,5 @@
+import { hashId, makeRng } from "@/lib/rng";
+
 /**
  * AI manager personalities.
  *
@@ -11,6 +13,8 @@
 export type AiTrait = {
   id: string;
   label: string;
+  /** Kulüp sayfasında menajerin adından sonra okunan tek cümle. */
+  blurb: string;
   /** Share of the budget the club is willing to commit to one signing. */
   splurge: number;
   /** How far above market value it will bid (1.0 = never overpays). */
@@ -44,6 +48,7 @@ export const AI_TRAITS: AiTrait[] = [
   {
     id: "builder",
     label: "Genç Kurucu",
+    blurb: "Genç oyuncuya yer açar, sabırla takım kurar.",
     splurge: 0.35,
     bidAggression: 1.15,
     youthBias: 0.9,
@@ -61,6 +66,7 @@ export const AI_TRAITS: AiTrait[] = [
   {
     id: "spender",
     label: "Müsrif Patron",
+    blurb: "İstediği oyuncu için değerinin üstünde öder.",
     splurge: 0.6,
     bidAggression: 1.35,
     youthBias: 0.3,
@@ -78,6 +84,7 @@ export const AI_TRAITS: AiTrait[] = [
   {
     id: "pragmatist",
     label: "Pragmatist",
+    blurb: "Süse kaçmaz, sonuca bakar.",
     splurge: 0.3,
     bidAggression: 1.05,
     youthBias: 0.5,
@@ -95,6 +102,7 @@ export const AI_TRAITS: AiTrait[] = [
   {
     id: "fortress",
     label: "Kale Bekçisi",
+    blurb: "Önce savunmayı kurar, kontra bekler.",
     splurge: 0.25,
     bidAggression: 1.0,
     youthBias: 0.4,
@@ -112,6 +120,7 @@ export const AI_TRAITS: AiTrait[] = [
   {
     id: "gambler",
     label: "Kumarbaz",
+    blurb: "Genç oyuncuya değerinin üstünde öder, hep hücum oynar.",
     splurge: 0.75,
     bidAggression: 1.45,
     youthBias: 0.7,
@@ -129,6 +138,7 @@ export const AI_TRAITS: AiTrait[] = [
   {
     id: "accountant",
     label: "Kâhya",
+    blurb: "Kasayı kapalı tutar, pahalıya satar.",
     splurge: 0.15,
     bidAggression: 0.95,
     youthBias: 0.6,
@@ -145,25 +155,11 @@ export const AI_TRAITS: AiTrait[] = [
   },
 ];
 
-/** Stable 32-bit hash so a club's personality never changes between runs. */
-export function hashId(value: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < value.length; i++) {
-    h ^= value.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h;
-}
-
 export function traitForClub(clubId: string): AiTrait {
   return AI_TRAITS[hashId(clubId) % AI_TRAITS.length];
 }
 
-/** Deterministic per-club, per-day RNG so a re-run makes the same choices. */
-export function dailyRng(clubId: string, dayStamp: number): () => number {
-  let s = (hashId(clubId) ^ Math.imul(dayStamp, 2654435761)) >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 0xffffffff;
-  };
+/** Aynı kulüp, aynı gün: yeniden çalışan görev aynı kararları verir. */
+export function dailyRng(clubId: string, stamp: string): () => number {
+  return makeRng(hashId(`${clubId}:${stamp}`));
 }

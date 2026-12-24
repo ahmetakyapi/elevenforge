@@ -57,6 +57,9 @@ export const inviteCodeSchema = z
   .toUpperCase()
   .regex(/^[A-Z0-9]{4,12}$/, "Geçersiz davet kodu.");
 
+/** Ligin maç saati, "21:05" biçiminde. */
+export const matchTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Geçersiz maç saati.");
+
 export type ActionFailure = { ok: false; error: string };
 
 /**

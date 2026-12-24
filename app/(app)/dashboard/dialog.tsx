@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowLeft, X } from "lucide-react";
 import s from "./dialog.module.css";
 
@@ -27,7 +27,8 @@ export function Dialog({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Düz efektte pencere DOM'dan çıktıktan sonra kapanır, odak düğmeye dönmezdi.
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (!el.open) el.showModal();

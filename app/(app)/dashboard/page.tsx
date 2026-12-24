@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { loadDashboardData } from "@/lib/queries/dashboard";
 import { requireLeagueContext } from "@/lib/session";
-import { goalLabel, type BoardGoal } from "@/lib/jobs/board";
+import { goalLabel, type BoardGoal } from "@/lib/season-rules";
 import { SPONSORS } from "@/lib/sponsors";
 import { LiveRefresh } from "@/components/dashboard-auto-refresh";
 import { PageHeader } from "@/components/craft/page-header";
@@ -19,6 +19,7 @@ import { UpgradeWidget } from "./upgrade-widget";
 import s from "./dashboard.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Ana Sayfa" };
 
 function parseSponsor(json: string | null) {
   if (!json) return null;
@@ -66,7 +67,7 @@ export default async function DashboardPage() {
               </Link>
             )}
             {d.nextFixture && <SpyButton spied={d.nextFixture.spied} />}
-            {canPlay && <PlayNextRoundButton />}
+            {canPlay && d.nextFixture && <PlayNextRoundButton week={d.nextFixture.week} />}
           </>
         }
       />

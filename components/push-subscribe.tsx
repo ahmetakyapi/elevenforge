@@ -8,46 +8,33 @@ const VAPID_PUBLIC = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
 
 /**
  * One-tap push opt-in. Registers /sw.js, requests Notification permission,
- * subscribes via PushManager, and POSTs the subscription to the API. If
- * VAPID isn't configured the button shows a disabled state instead of
- * silently failing.
+ * subscribes via PushManager, and POSTs the subscription to the API.
+ * Anahtar yoksa ya da tarayıcı desteklemiyorsa hiç görünmez.
  */
-export function PushSubscribeButton({ full = false }: { full?: boolean } = {}) {
-  const [supported, setSupported] = useState<boolean | null>(null);
+export function PushSubscribeButton() {
   const [subscribed, setSubscribed] = useState(false);
   const [pending, startTransition] = useTransition();
   const toast = useToast();
 
-  useEffect(() => {
-    const ok =
-      typeof window !== "undefined" &&
-      "serviceWorker" in navigator &&
-      "PushManager" in window;
-    setSupported(ok);
-    if (!ok) return;
-    navigator.serviceWorker.ready.then(async (reg) => {
-      const sub = await reg.pushManager.getSubscription();
-      setSubscribed(!!sub);
-    }).catch(() => {});
-  }, []);
+  // Yalnız menü açıkken bağlanır; tarayıcıya çizimde bakmak güvenli.
+  const supported = VAPID_PUBLIC !== "" && "serviceWorker" in navigator && "PushManager" in window;
 
-  const subscribe = () => {
+  useEffect(() => {
+    if (!supported) return;
+    navigator.serviceWorker.ready
+      .then(async (reg) => setSubscribed(!!(await reg.pushManager.getSubscription())))
+      .catch(() => {});
+  }, [supported]);
+  if (!supported) return null;
+
+  const subscribe = () =>
     startTransition(async () => {
       try {
-        if (!VAPID_PUBLIC) {
-          toast({
-            title: "Push devre dışı",
-            body: "VAPID anahtarı ayarlanmamış (dev modu).",
-            accent: "var(--muted)",
-          });
-          return;
-        }
         const reg = await navigator.serviceWorker.register("/sw.js");
-        const permission = await Notification.requestPermission();
-        if (permission !== "granted") {
+        if ((await Notification.requestPermission()) !== "granted") {
           toast({
             title: "İzin verilmedi",
-            body: "Bildirimler tarayıcıda kapalı kaldı.",
+            body: "Tarayıcının site ayarlarından bildirimlere izin verebilirsin.",
             accent: "var(--danger)",
           });
           return;
@@ -56,33 +43,24 @@ export function PushSubscribeButton({ full = false }: { full?: boolean } = {}) {
           userVisibleOnly: true,
           applicationServerKey: urlB64ToUint8Array(VAPID_PUBLIC),
         });
-        const json = sub.toJSON();
         const res = await fetch("/api/push/subscribe", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            endpoint: json.endpoint,
-            keys: json.keys,
-          }),
+          body: JSON.stringify(sub),
         });
         if (!res.ok) throw new Error("subscribe failed");
         setSubscribed(true);
         toast({
           title: "Bildirimler açıldı",
-          body: "Maç sonu, casus ve transfer haberlerini al.",
+          body: "Maç sonu, kaşif ve transfer haberleri gelecek.",
           accent: "var(--emerald)",
         });
-      } catch (err) {
-        toast({
-          title: "Olmadı",
-          body: String((err as Error).message ?? err),
-          accent: "var(--danger)",
-        });
+      } catch {
+        toast({ title: "Bildirimler açılamadı", body: "Birazdan yeniden dene.", accent: "var(--danger)" });
       }
     });
-  };
 
-  const unsubscribe = () => {
+  const unsubscribe = () =>
     startTransition(async () => {
       try {
         const reg = await navigator.serviceWorker.ready;
@@ -97,62 +75,20 @@ export function PushSubscribeButton({ full = false }: { full?: boolean } = {}) {
         }
         setSubscribed(false);
       } catch {
-        // best-effort
+        toast({ title: "Bildirimler kapatılamadı", body: "Birazdan yeniden dene.", accent: "var(--danger)" });
       }
     });
-  };
-
-  if (supported === null) return null;
-  if (!supported) {
-    return (
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        disabled
-        title="Tarayıcın bildirimleri desteklemiyor"
-        aria-label="Tarayıcın bildirimleri desteklemiyor"
-      >
-        <BellOff size={14} strokeWidth={1.6} />
-      </button>
-    );
-  }
 
   return (
     <button
       type="button"
-      className={`btn btn-sm ${subscribed ? "btn-ghost" : ""}`}
+      className="btn btn-sm"
       onClick={subscribed ? unsubscribe : subscribe}
       disabled={pending}
-      title={subscribed ? "Bildirimleri Kapat" : "Bildirimleri Aç"}
-      aria-label={subscribed ? "Bildirimleri Kapat" : "Bildirimleri Aç"}
-      style={full ? { width: "100%", minHeight: 46 } : undefined}
+      style={{ width: "100%", minHeight: 46 }}
     >
-      {/* The label is hidden on phones (see .btn-label-mobile-hidden in
-          app/globals.css). "Bildirimleri Aç" is the widest thing in the top
-          bar and it was pushing the balance chip 12px off the right edge of
-          a 390px viewport on every single screen — while the icon says the
-          same thing and the title attribute carries the words. */}
-      {subscribed ? (
-        <>
-          <Bell size={14} strokeWidth={1.6} style={{ color: "var(--emerald)" }} />
-          <span
-            className={full ? undefined : "btn-label-mobile-hidden btn-label-compact-hidden"}
-            style={{ fontSize: 12 }}
-          >
-            Açık
-          </span>
-        </>
-      ) : (
-        <>
-          <BellOff size={14} strokeWidth={1.6} />
-          <span
-            className={full ? undefined : "btn-label-mobile-hidden btn-label-compact-hidden"}
-            style={{ fontSize: 12 }}
-          >
-            Bildirimleri Aç
-          </span>
-        </>
-      )}
+      {subscribed ? <BellOff size={15} strokeWidth={1.7} aria-hidden /> : <Bell size={15} strokeWidth={1.7} aria-hidden />}
+      {subscribed ? "Bildirimleri Kapat" : "Bildirimleri Aç"}
     </button>
   );
 }

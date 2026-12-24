@@ -30,6 +30,7 @@ export type DashLeagueRow = {
 
 export type DashNextFixture = {
   id: string;
+  week: number;
   homeClubId: string;
   homeClubName: string;
   homeClubShort: string;
@@ -96,51 +97,60 @@ export type DashboardData = {
   streak: StreakInfo;
 };
 
+/** Tablonun ve maç kartının okuduğu sütunlar; diziliş ve yapay zekâ JSON'u çekilmez. */
+const clubColumns = {
+  id: clubs.id,
+  name: clubs.name,
+  shortName: clubs.shortName,
+  city: clubs.city,
+  color: clubs.color,
+  color2: clubs.color2,
+  division: clubs.division,
+  isBot: clubs.isBot,
+  seasonPoints: clubs.seasonPoints,
+  seasonWins: clubs.seasonWins,
+  seasonDraws: clubs.seasonDraws,
+  seasonLosses: clubs.seasonLosses,
+  seasonGoalsFor: clubs.seasonGoalsFor,
+  seasonGoalsAgainst: clubs.seasonGoalsAgainst,
+};
 
-export async function loadDashboardData(
-  ctx: LeagueContext,
-): Promise<DashboardData> {
-  const { league, club } = ctx;
+// İki küme birden: akış ikisinin de sonuçlarını, bot sayısı bütün ligi ister.
+const clubsOf = (ctx: LeagueContext) =>
+  db.select(clubColumns).from(clubs).where(eq(clubs.leagueId, ctx.league.id));
 
-  // The table shows the division the manager is actually in. Mixing both
-  // tiers into one list would put a second-division leader above a Süper Lig
-  // side on points and make the standings meaningless.
-  // Every club is still loaded once: the league feed reports both tiers, and
-  // with only one of them in the crest lookup every 1. Lig result came out
-  // without a crest (and the bot count missed half the league).
-  const allClubs = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, league.id));
-  const unsortedClubs = allClubs.filter((c) => c.division === club.division);
-
-  // Finished fixtures for THIS season only, and without the commentary/stats
-  // JSON blobs — the previous query pulled every fixture ever played in the
-  // league along with its full minute-by-minute commentary, on every
-  // dashboard load.
-  const finished = await db
+// Yalnız bu sezon ve bu küme; anlatım ve istatistik JSON'u çekilmez.
+const finishedOf = (ctx: LeagueContext) =>
+  db
     .select({
       homeClubId: fixtures.homeClubId,
       awayClubId: fixtures.awayClubId,
       homeScore: fixtures.homeScore,
       awayScore: fixtures.awayScore,
       status: fixtures.status,
-      playedAt: fixtures.playedAt,
     })
     .from(fixtures)
     .where(
       and(
-        eq(fixtures.leagueId, league.id),
-        eq(fixtures.seasonNumber, league.seasonNumber),
-        eq(fixtures.division, club.division),
+        eq(fixtures.leagueId, ctx.league.id),
+        eq(fixtures.seasonNumber, ctx.league.seasonNumber),
+        eq(fixtures.division, ctx.club.division),
         eq(fixtures.status, "finished"),
       ),
     )
     .orderBy(desc(fixtures.playedAt));
 
-  // Sorted in application code so head-to-head can act as a tiebreak; SQL
-  // ordering alone left clubs level on points/GD/GF in arbitrary row order.
-  const clubRows = sortStandings(unsortedClubs, finished);
+function tableOf(
+  ctx: LeagueContext,
+  allClubs: Awaited<ReturnType<typeof clubsOf>>,
+  finished: Awaited<ReturnType<typeof finishedOf>>,
+): DashLeagueRow[] {
+  // Yalnız menajerin kümesi: iki küme karışsa 1. Lig lideri Süper Lig
+  // takımının üstünde görünürdü.
+  const division = allClubs.filter((c) => c.division === ctx.club.division);
+
+  // Burada sıralanır: eşitliği aralarındaki maç bozar, SQL bunu bilemez.
+  const clubRows = sortStandings(division, finished);
 
   const formByClub = new Map<string, Array<"W" | "D" | "L">>();
   for (const c of clubRows) formByClub.set(c.id, []);
@@ -159,7 +169,7 @@ export async function loadDashboardData(
     if (aArr && aArr.length < 5) aArr.push(aRes);
   }
 
-  const standings: DashLeagueRow[] = clubRows.map((c) => ({
+  return clubRows.map((c) => ({
     clubId: c.id,
     name: c.name,
     shortName: c.shortName,
@@ -173,70 +183,85 @@ export async function loadDashboardData(
     ga: c.seasonGoalsAgainst,
     pts: c.seasonPoints,
     form: formByClub.get(c.id) ?? [],
-    isMe: c.id === club.id,
+    isMe: c.id === ctx.club.id,
   }));
+}
 
-  const myStanding = standings.find((s) => s.isMe);
-  const myPosition = standings.findIndex((s) => s.isMe) + 1;
+/** Puan durumu sayfası: menajerin kümesi, sıralı. */
+export async function loadStandings(ctx: LeagueContext): Promise<DashLeagueRow[]> {
+  const [allClubs, finished] = await Promise.all([clubsOf(ctx), finishedOf(ctx)]);
+  return tableOf(ctx, allClubs, finished);
+}
 
-  // Next fixture for user's club
-  const nextRow = (
-    await db
-      .select()
+export async function loadDashboardData(
+  ctx: LeagueContext,
+): Promise<DashboardData> {
+  const { league, club } = ctx;
+
+  const [allClubs, finished, [nextRow], mySquad, streak] = await Promise.all([
+    clubsOf(ctx),
+    finishedOf(ctx),
+    // Kulübün sıradaki maçı ve onun için casus ücreti ödendi mi.
+    db
+      .select({
+        id: fixtures.id,
+        homeClubId: fixtures.homeClubId,
+        awayClubId: fixtures.awayClubId,
+        scheduledAt: fixtures.scheduledAt,
+        venue: fixtures.venue,
+        rngSeed: fixtures.rngSeed,
+      week: fixtures.weekNumber,
+        spyId: tacticSpies.id,
+      })
       .from(fixtures)
+      .leftJoin(
+        tacticSpies,
+        and(eq(tacticSpies.fixtureId, fixtures.id), eq(tacticSpies.fromClubId, club.id)),
+      )
       .where(
         and(
           eq(fixtures.leagueId, league.id),
           eq(fixtures.status, "scheduled"),
           or(eq(fixtures.homeClubId, club.id), eq(fixtures.awayClubId, club.id)),
-          // No `scheduledAt > now` filter. A fixture whose kick-off has
-          // passed but which the cron has not simulated yet is still the
-          // next match — excluding it made the dashboard advertise the
-          // FOLLOWING week's game, with a countdown to the wrong date,
-          // for as long as the cron was delayed.
+          // `scheduledAt > now` koşulu bilerek yok: saati geçmiş ama henüz
+          // oynatılmamış maç hâlâ sıradaki maçtır.
         ),
       )
       .orderBy(fixtures.scheduledAt)
-      .limit(1)
-  )[0];
+      .limit(1),
+    db.select({ status: players.status }).from(players).where(eq(players.clubId, club.id)),
+    tickLoginStreak(ctx.user.id),
+  ]);
+
+  const standings = tableOf(ctx, allClubs, finished);
+  const myPosition = standings.findIndex((s) => s.isMe) + 1;
+
   let nextFixture: DashNextFixture = null;
   if (nextRow) {
     const home = allClubs.find((c) => c.id === nextRow.homeClubId)!;
     const away = allClubs.find((c) => c.id === nextRow.awayClubId)!;
-    const [spied] = await db
-      .select({ id: tacticSpies.id })
-      .from(tacticSpies)
-      .where(and(eq(tacticSpies.fromClubId, club.id), eq(tacticSpies.fixtureId, nextRow.id)))
-      .limit(1);
     nextFixture = {
       id: nextRow.id,
+      week: nextRow.week,
       homeClubId: home.id,
       homeClubName: home.name,
       homeClubShort: home.shortName,
       awayClubId: away.id,
       awayClubName: away.name,
       awayClubShort: away.shortName,
-      scheduledAtMs: new Date(nextRow.scheduledAt).getTime(),
+      scheduledAtMs: nextRow.scheduledAt.getTime(),
       secondsLeft: Math.max(
         0,
-        Math.floor((new Date(nextRow.scheduledAt).getTime() - Date.now()) / 1000),
+        Math.floor((nextRow.scheduledAt.getTime() - Date.now()) / 1000),
       ),
       venue: nextRow.venue,
       isDerby: home.city === away.city,
       isHome: nextRow.homeClubId === club.id,
-      spied: !!spied,
+      spied: nextRow.spyId !== null,
       referee: refereeFor(nextRow.rngSeed ?? seedFromId(nextRow.id)),
     };
   }
 
-  // Squad status
-  const mySquad = await db
-    .select({
-      id: players.id,
-      status: players.status,
-    })
-    .from(players)
-    .where(eq(players.clubId, club.id));
   const squadStatus: DashSquadStatus = {
     total: mySquad.length,
     injured: mySquad.filter((p) => p.status === "injured").length,
@@ -253,13 +278,11 @@ export async function loadDashboardData(
     };
   }
 
-  const streak = await tickLoginStreak(ctx.user.id);
-
   return {
     division: {
       number: club.division,
       name: club.division === 1 ? "Süper Lig" : "1. Lig",
-      size: clubRows.length,
+      size: standings.length,
     },
     myClub: {
       id: club.id,
@@ -270,7 +293,7 @@ export async function loadDashboardData(
       balanceEur: Math.round(Number(club.balanceCents) / 100),
       morale: club.morale,
       position: myPosition,
-      points: myStanding?.pts ?? 0,
+      points: standings[myPosition - 1]?.pts ?? 0,
     },
     streak,
     leagueInfo: {

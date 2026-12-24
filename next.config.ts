@@ -19,7 +19,7 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+    value: "camera=(), microphone=(), geolocation=()",
   },
   {
     key: "Strict-Transport-Security",
@@ -69,6 +69,24 @@ const nextConfig: NextConfig = {
    * never constructed.
    */
   serverExternalPackages: ["@electric-sql/pglite"],
+
+  /**
+   * Canlı pakete girmeyecekler.
+   *
+   * lib/db.ts yerel veritabanının yolunu çalışırken kurar; dosya izi bu yüzden
+   * bütün depoyu ve paketleri içeri alıyordu (sayfa başına 77 MB). PGlite
+   * canlıda hiç açılmaz ama import edilir: JS'i kalır, WASM'ı ve eklentileri
+   * gitmez. sharp'ı çağıran yok, oyunda görsel dosyası kullanılmıyor.
+   *
+   * Desen yolun ortasında da eşleşir: buraya "lib/**" yazmak Next'in kendi
+   * dist/server/lib klasörünü de atar ve canlı sayfalar açılmaz.
+   */
+  outputFileTracingExcludes: {
+    "/*": [
+      "node_modules/@electric-sql/pglite/dist/**/*.{wasm,data,gz,map}",
+      "node_modules/{sharp,@img}/**",
+    ],
+  },
 
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

@@ -11,8 +11,7 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title ?? "ElevenForge", {
       body: data.body,
-      icon: data.icon ?? "/icon-192.png",
-      badge: "/icon-96.png",
+      icon: data.icon ?? "/apple-icon",
       data: { url: data.url ?? "/dashboard" },
     }),
   );

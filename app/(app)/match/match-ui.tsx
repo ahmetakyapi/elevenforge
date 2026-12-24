@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { Play } from "lucide-react";
 import { SectionTitle } from "@/components/layout/section-title";
 import { CrestMark, inkOn, kitGlow, type KitClub } from "@/components/ui/crest";
 import type { MatchReplayData, NextFixturePreview } from "@/lib/queries/match";
@@ -10,7 +11,8 @@ import { roleName } from "@/lib/role-names";
 import { refereeNote } from "@/lib/engine/referees";
 import { BallIcon, EventIcon, isRedCard } from "./event-icon";
 import { MatchPitch } from "./pitch";
-import { Feed, HOLD_MS, Pulse, tidy, Transport, useReplay, type Replay } from "./replay";
+import type { Playback } from "./playback";
+import { Feed, labelOf, Pulse, Transport, useReplay, type Replay } from "./replay";
 import s from "./match.module.css";
 
 type Match = NonNullable<MatchReplayData>;
@@ -25,7 +27,7 @@ export default function MatchUi({
   if (!match) return <BeforeFirstMatch next={next} />;
   // Yeni maç gelince oynatma sıfırdan kurulur (LiveRefresh aynı sayfada
   // yeni veriyi getirir; eski maçın saati yeni maça taşınmasın).
-  return <MatchReport key={match.fixtureId} match={match} />;
+  return <MatchReport key={match.fixtureId} latest={match} />;
 }
 
 const TABS = [
@@ -36,28 +38,45 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
-function MatchReport({ match }: { match: Match }) {
-  const replay = useReplay(match.events);
-  const { started, done } = replay;
+function MatchReport({ latest }: { latest: Match }) {
+  // Sayfa arkada yenilenir; izlenen maçın kaydı ilk geldiği gibi kalır.
+  const [match] = useState(latest);
+  const replay = useReplay(match);
+  const { playback, started, done, live, alone, beat, landed } = replay;
+  const stage = useRef<HTMLElement>(null);
   const [picked, setTab] = useState<Tab | null>(null);
   // Oynarken anlatım, bitince özet; kullanıcı seçerse seçtiği kalır.
   const shows = (key: Tab) => (key === "stats" ? done : key === "teams" ? done && !!match.lineups : true);
   const tab: Tab = picked && shows(picked) ? picked : done ? "moments" : "feed";
-  // Yeri kayıtlı olmayan eski maçta saha çizilmez, uydurulmaz.
-  const lineups = match.lineups?.home.starters.every((p) => p.x !== undefined) ? match.lineups : null;
   const best = match.stats.motmId ? match.names[match.stats.motmId] : undefined;
   const home = match.homeClubCrest;
   const away = match.awayClubCrest;
   const colors = { "--home": kitGlow(home), "--away": kitGlow(away) } as CSSProperties;
   const referee = match.stats.refereeName !== "—" ? `, hakem ${match.stats.refereeName}` : "";
+  /** Saha açılır ve sahne ekranın başına gelir. */
+  const play = (run: () => void) => {
+    run();
+    requestAnimationFrame(() => stage.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
+  /** Biten maçta anı yeniden oynatan işlev; sahası ya da yeri olmayan anda yok. */
+  const watch = (e: MatchEvent) => {
+    const at = playback.beats.findIndex((b) => b.events[0] === e);
+    return done && playback.motion && !replay.still && at >= 0 ? () => play(() => playback.replay(at)) : undefined;
+  };
 
   return (
     <div className="page" style={colors}>
       <SectionTitle
-        sub={`${match.homeClubCity === match.awayClubCity ? "Derbi, " : ""}${match.weekNumber}. hafta, ${match.playedAtLabel}${referee}`}
+        sub={`${match.homeClubCity === match.awayClubCity ? "Derbi, " : ""}${match.round}, ${match.playedAtLabel}${referee}`}
       />
 
-      <section className={`glass ${s.stage}`} aria-label="Tabela" data-live={(started && !done) || undefined}>
+      <section
+        ref={stage}
+        className={`glass ${s.stage}`}
+        aria-label="Tabela"
+        data-live={live || undefined}
+        data-paused={(live && !replay.running) || undefined}
+      >
         <Side club={home} name={match.homeClubName} />
         <div className={s.center}>
           {started ? (
@@ -67,7 +86,7 @@ function MatchReport({ match }: { match: Match }) {
                 <i aria-hidden />
                 <Digit value={replay.scoreAway} />
               </div>
-              <p>{done ? "Maç Sonucu" : `${replay.clock}. dakika`}</p>
+              <p>{statusOf(match, replay)}</p>
             </>
           ) : (
             // Skor sır kalır: izlemek isteyene sonucu sayfa söylemesin.
@@ -76,31 +95,35 @@ function MatchReport({ match }: { match: Match }) {
         </div>
         <Side club={away} name={match.awayClubName} />
 
-        {started && !done && (
+        {live && (
           <div className={s.live}>
-            {lineups && (
-              <MatchPitch replay={replay} lineups={lineups} home={home} away={away} names={match.names} />
+            {playback.motion && (
+              <MatchPitch playback={playback} motion={playback.motion} home={home} away={away} names={match.names}>
+                {landed && beat.events[0].type === "goal" && (
+                  <GoalMoment match={match} goal={beat.events[0]} playback={playback} />
+                )}
+              </MatchPitch>
             )}
-            <Pulse visible={replay.visible} clock={replay.clock} length={match.events.at(-1)?.minute ?? 90} />
-            <p className={s.caption}>{caption(match, replay)}</p>
+            {!alone && <Pulse told={replay.told} clock={beat.events[0].minute} />}
+            <p className={s.caption}>{replay.line}</p>
           </div>
         )}
-        {done && best && (
+        <span className="sr-only" aria-live="polite">{spoken(match, replay)}</span>
+        {done && !live && best && (
           <p className={s.best}>Maçın Oyuncusu <b>{best}</b>, {dec(match.stats.ratings?.[match.stats.motmId!]?.r ?? 0)}</p>
         )}
 
         <div className={s.actions}>
-          {done && <Link href="/tactic" className="btn btn-primary btn-lg">Sıradaki Maça Hazırlan</Link>}
+          {done && !live && <Link href="/tactic" className="btn btn-primary btn-lg">Sıradaki Maça Hazırlan</Link>}
           {started ? (
             <Transport replay={replay} />
           ) : (
             <>
-              <button type="button" className="btn btn-primary btn-lg" onClick={replay.start}>Maçı İzle</button>
-              <button type="button" className="btn btn-ghost btn-lg" onClick={replay.finish}>Sonuca Git</button>
+              <button type="button" className="btn btn-primary btn-lg" onClick={() => play(playback.start)}>Maçı İzle</button>
+              <button type="button" className="btn btn-ghost btn-lg" onClick={playback.finish}>Sonuca Git</button>
             </>
           )}
         </div>
-        <GoalMoment replay={replay} match={match} />
       </section>
 
       {started && (
@@ -113,7 +136,7 @@ function MatchReport({ match }: { match: Match }) {
             ))}
           </div>
           <div role="tabpanel">
-            {tab === "moments" && <Moments match={match} visible={replay.visible} />}
+            {tab === "moments" && <Moments match={match} visible={replay.visible} watch={watch} />}
             {tab === "teams" && <Teams match={match} />}
             {tab === "feed" && <Feed visible={replay.visible} live={!done} />}
             {tab === "stats" && <Stats match={match} />}
@@ -124,10 +147,26 @@ function MatchReport({ match }: { match: Match }) {
   );
 }
 
-/** Sahanın altındaki tek cümle: top yoldayken kimin geldiği, durunca ne olduğu. */
-function caption(match: Match, { current, latest }: Replay): string {
-  if (current && current !== latest && current.side) return `${sideName(match, current.side)} geliyor…`;
-  return latest ? tidy(latest.text) : "";
+/** Skorun altındaki satır. */
+function statusOf(match: Match, { live, landed, beat, told }: Replay): string {
+  const { shootout } = match.stats;
+  const now = live ? beat.events[0] : null;
+  if (!now || (landed && now.type === "end")) {
+    return shootout ? `Maç Sonucu, penaltılar ${shootout.home}-${shootout.away}` : "Maç Sonucu";
+  }
+  if (now.type === "spot") {
+    const { home, away } = told.at(-1)?.tally ?? { home: 0, away: 0 };
+    return `Penaltılar ${home}-${away}`;
+  }
+  return landed && ["start", "half"].includes(now.type) ? labelOf(now) : `${now.minute}. dakika`;
+}
+
+/** Ekran okuyucuya söylenen: gol ve seri penaltı atışı. */
+function spoken(match: Match, { live, landed, beat }: Replay): string {
+  if (!live || !landed) return "";
+  const [e] = beat.events;
+  if (e.type === "goal") return `Gol, ${scorer(match, e)}. Skor ${e.scoreHome}, ${e.scoreAway}.`;
+  return e.tally ? `${beat.text} Penaltılar ${e.tally.home}, ${e.tally.away}.` : "";
 }
 
 function Side({ club, name }: { club: KitClub; name: string }) {
@@ -145,83 +184,106 @@ function Digit({ value }: { value: number }) {
 }
 
 /**
- * Gol anı: atan kulübün rengi tabelayı baştan başa geçer, golcünün adı yazar.
- * Süresi saatin golde beklediği süre kadar (hıza bölünür), dokununca geçilir.
- * Hareketi azaltan izleyicide oynatma olmadığı için hiç çizilmez.
+ * Gol anı: top ağda göründükten sonra atan kulübün rengi sahayı baştan başa
+ * geçer, golcünün adı yazar. Canlandırma stilde durur, saatini oynatma sürer:
+ * duraklatınca o karede kalır, hız değişince sıçramaz.
  */
-function GoalMoment({ replay, match }: { replay: Replay; match: Match }) {
-  const { latest, playing, visible, speed } = replay;
-  const goal = latest?.type === "goal" && playing ? latest : null;
+function GoalMoment({ match, goal, playback }: { match: Match; goal: MatchEvent; playback: Playback }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const moves = panel.current!.getAnimations({ subtree: true });
+    return playback.onFrame(() => moves.forEach((move) => { move.currentTime = playback.since; }));
+  }, [playback]);
+  const club = goal.side === "home" ? match.homeClubCrest : match.awayClubCrest;
+  const assist = goal.assisterId && match.names[goal.assisterId];
   return (
-    <>
-      <span className="sr-only" aria-live="polite">
-        {goal ? `Gol, ${scorer(match, goal)}. Skor ${goal.scoreHome}, ${goal.scoreAway}.` : ""}
+    <div
+      ref={panel}
+      className={s.goal}
+      data-side={goal.side}
+      style={{ "--kit": club.color, "--ink": inkOn(club.color) } as CSSProperties}
+    >
+      <CrestMark club={club} size={112} className={s.goalCrest} />
+      <span className={s.goalText}>
+        <span className={s.goalWord}>GOL</span>
+        <span className={s.goalName}>{scorer(match, goal)}</span>
+        <span className={s.goalMeta}>{goal.minute}. dakika{assist && `, asist ${assist}`}</span>
       </span>
-      {goal && (
-        <button
-          key={visible.length}
-          type="button"
-          className={s.goal}
-          onClick={replay.next}
-          aria-label="Gol anını geç"
-          data-side={goal.side}
-          style={{
-            ["--kit" as string]: (goal.side === "home" ? match.homeClubCrest : match.awayClubCrest).color,
-            ["--kit2" as string]: (goal.side === "home" ? match.homeClubCrest : match.awayClubCrest).color2,
-            ["--ink" as string]: inkOn((goal.side === "home" ? match.homeClubCrest : match.awayClubCrest).color),
-            ["--life" as string]: `${HOLD_MS[3] / speed}ms`,
-          }}
-        >
-          <CrestMark club={goal.side === "home" ? match.homeClubCrest : match.awayClubCrest} size={112} className={s.goalCrest} />
-          <span className={s.goalText}>
-            <span className={s.goalWord}>GOL</span>
-            <span className={s.goalName}>{scorer(match, goal)}</span>
-            <span className={s.goalMeta}>
-              {goal.minute}. Dakika
-              {goal.assisterId && match.names[goal.assisterId] && (
-                <><i>·</i><span>Asist {match.names[goal.assisterId]}</span></>
-              )}
-            </span>
-          </span>
-        </button>
-      )}
-    </>
+    </div>
   );
 }
 
 const sideName = (m: Match, side: MatchEvent["side"]) => (side === "home" ? m.homeClubName : m.awayClubName);
 const scorer = (m: Match, e: MatchEvent) => (e.scorerId && m.names[e.scorerId]) || sideName(m, e.side);
 
-/** Dakika ortada, ev sahibi solda, deplasman sağda. */
-function Moments({ match, visible }: { match: Match; visible: MatchEvent[] }) {
+/**
+ * Dakika ortada, ev sahibi solda, deplasman sağda. Biten maçta gol, iptal gol
+ * ve penaltı satırı düğmedir: o an sahada yeniden oynar.
+ */
+function Moments({
+  match,
+  visible,
+  watch,
+}: {
+  match: Match;
+  visible: MatchEvent[];
+  watch: (e: MatchEvent) => (() => void) | undefined;
+}) {
   // Değişiklikler Kadrolar'da: iki takımın sekiz değişikliği golleri boğuyordu.
   const rows = visible.filter(
-    (e) => e.side && (["goal", "card", "injury", "var"].includes(e.type) || (e.origin === "penalty" && e.type !== "goal")),
+    (e) => e.side && (["goal", "card", "injury", "var", "spot"].includes(e.type) || e.origin === "penalty"),
   );
   if (rows.length === 0) return <p className={s.quiet}>{visible.at(-1)?.type === "end" ? "Golsüz, kartsız bir maç." : "Goller, kartlar ve sakatlıklar burada sıralanır."}</p>;
-  const text = (e: MatchEvent): ReactNode => {
-    if (e.type === "goal") {
-      const how = e.origin === "penalty" ? "penaltı" : e.origin === "freekick" ? "serbest vuruş" : null;
-      return how ? <>{scorer(match, e)} <small>{how}</small></> : scorer(match, e);
-    }
-    if (e.type === "card") return (e.cardPlayerId && match.names[e.cardPlayerId]) || (isRedCard(e) ? "Kırmızı Kart" : "Sarı Kart");
-    const name = (e.playerId && match.names[e.playerId]) || sideName(match, e.side);
-    const what = e.type === "injury" ? "sakatlandı" : e.type === "var" ? "golü iptal" : "penaltı kaçırdı";
-    return <>{name} <small>{what}</small></>;
-  };
   return (
     <ol className={s.moments}>
-      {rows.map((e, i) => (
-        <li key={i} data-side={e.side} data-type={e.type}>
-          <span className={s.what}>
-            <EventIcon e={e} size={18} />
-            <span>{text(e)}</span>
-          </span>
-          <span className={s.min}>{e.minute}&apos;</span>
-        </li>
-      ))}
+      {rows.map((e, i) => {
+        const { who, note, cue } = momentOf(match, e);
+        const again = cue && watch(e);
+        const row = (
+          <>
+            <span className={s.what}>
+              <EventIcon e={e} size={18} />
+              <span>{who}{note && <> <small>{note}</small></>}</span>
+            </span>
+            <span className={s.min}>
+              {again && <Play size={11} fill="currentColor" aria-hidden />}
+              {e.tally ? `${e.tally.home}-${e.tally.away}` : <>{e.minute}&apos;</>}
+            </span>
+          </>
+        );
+        return (
+          <li key={i} data-side={e.side} data-type={e.type}>
+            {again ? (
+              <button type="button" onClick={again} aria-label={`${who}, ${e.minute}. dakika ${cue}`}>{row}</button>
+            ) : (
+              <div>{row}</div>
+            )}
+          </li>
+        );
+      })}
     </ol>
   );
+}
+
+/** Satırda kim, ne yaptı; yeniden izlenebilen anda düğmenin sözü. */
+function momentOf(match: Match, e: MatchEvent): { who: string; note?: string; cue?: string } {
+  const named = (id?: string) => (id && match.names[id]) || sideName(match, e.side);
+  switch (e.type) {
+    case "goal": {
+      const note = e.origin === "penalty" ? "penaltı" : e.origin === "freekick" ? "serbest vuruş" : undefined;
+      return { who: scorer(match, e), note, cue: "golünü izle" };
+    }
+    case "card":
+      return { who: (e.cardPlayerId && match.names[e.cardPlayerId]) || labelOf(e) };
+    case "injury":
+      return { who: named(e.playerId), note: "sakatlandı" };
+    case "var":
+      return { who: named(e.playerId), note: "golü iptal", cue: "iptal edilen golünü izle" };
+    case "spot":
+      return { who: scorer(match, e), note: e.scored ? undefined : "kaçırdı", cue: "penaltısını izle" };
+    default:
+      return { who: named(e.playerId), note: "penaltı kaçırdı", cue: "penaltısını izle" };
+  }
 }
 
 /** Kim oynadı, nasıl oynadı. Puan motorun verdiği maç puanı. */

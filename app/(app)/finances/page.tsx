@@ -9,6 +9,7 @@ import { money, signed } from "./money";
 import s from "./finances.module.css";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Finans" };
 
 /** Üst çubuktakiyle aynı sayı: milyonda bir ondalık. */
 const inKasa = (n: number) =>

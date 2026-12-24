@@ -2,13 +2,11 @@
 
 import { TriangleAlert, Zap } from "lucide-react";
 import { useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
 import { playNextRound } from "./actions";
 
-export function PlayNextRoundButton() {
+export function PlayNextRoundButton({ week }: { week: number }) {
   const [pending, startTransition] = useTransition();
-  const router = useRouter();
   const toast = useToast();
 
   return (
@@ -18,15 +16,14 @@ export function PlayNextRoundButton() {
       disabled={pending}
       onClick={() => {
         startTransition(async () => {
-          const res = await playNextRound();
+          const res = await playNextRound(week);
           if (res.ok) {
             toast({
               icon: <Zap size={18} />,
               title: `Hafta ${res.weekNumber} oynandı`,
-              body: `${res.simulated} maç oynandı${res.newspaper ? ", gazete yayında" : ""}`,
+              body: res.growth ?? `${res.simulated} maç oynandı${res.newspaper ? ", gazete yayında" : ""}`,
               accent: "var(--emerald)",
             });
-            router.refresh();
           } else {
             toast({
               icon: <TriangleAlert size={18} />,

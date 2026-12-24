@@ -47,7 +47,7 @@ const SHAPES = [
   "M24 1.500c12.500 0 21.500 10 21.500 26.500S36.500 54.500 24 54.500 2.500 44.500 2.500 28 11.500 1.500 24 1.500Z",
 ];
 
-function luminance(hex: string): number {
+export function luminance(hex: string): number {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);
   if (!m) return 0.2;
   const n = parseInt(m[1], 16);
