@@ -234,7 +234,7 @@ function generatePlayerForClub(
   const potCap = Math.min(95, ovr + Math.floor(r() * 12));
   // Young players have higher potential upside
   const pot = age <= 21 ? Math.max(ovr + 3, potCap) : Math.max(ovr, potCap);
-  const valueCents = marketValueCents(ovr, pot, age);
+  const valueCents = marketValueCents(ovr, pot, age, pos);
   const attrs = computeAttrsFromOvr(ovr, role, r);
   return {
     leagueId,
@@ -433,7 +433,7 @@ async function main() {
       // Derive from the curve rather than a constant — see the note in
       // create-league.ts. A flat fallback once priced every player at €1M.
       marketValueCents:
-        p.val != null ? p.val * 100 : marketValueCents(p.ovr, p.pot, p.age),
+        marketValueCents(p.ovr, p.pot, p.age, p.pos),
       status:
         p.status && p.status !== "listed"
           ? (p.status as "active" | "injured" | "suspended" | "training")

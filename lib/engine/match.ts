@@ -1,38 +1,36 @@
 /**
  * Match simulation engine.
  *
- * Deterministic when given a seed; otherwise uses Math.random.
- * Takes two clubs + their squads + tactics and produces:
- *  - scoreline
- *  - a minute-by-minute timeline that reads like a match, not a results table
- *  - per-player ratings, goals, assists, cards, injuries, fitness cost
- *  - match stats (possession, shots, corners, cards)
+ * Deterministic when given a seed; otherwise uses Math.random. Takes two clubs
+ * with their squads, team sheets and tactics, and plays the ninety minutes.
  *
- * ─── The timeline ───────────────────────────────────────────────────────
+ * ─── The match is played, not announced ─────────────────────────────────
  *
- * Events used to be emitted only for things that changed the scoreline or
- * the card count: a 1-0 produced four lines, three of which were furniture.
- * The replay screen therefore had nothing to play back.
+ * The previous engine drew the final score first and then wrote a story around
+ * it. That is fast and calibrates easily, and it made most of what a manager
+ * does on the day decorative: a red card cost nothing (the man sent off could
+ * still score afterwards), a substitution changed a name in the feed and not
+ * the football, an injured player finished the game, and a side a goal down
+ * with ten minutes left played exactly as it had at kick-off.
  *
- * The stats are now computed BEFORE the timeline, and the timeline is
- * DERIVED FROM THEM — six shots on target and one goal means five saves to
- * narrate, and the feed adds up to the stat panel underneath it because both
- * come from the same numbers. Previously the two were generated independently
- * and openly disagreed: a match could show 9 shots and describe none of them.
+ * Now each minute is played in turn. Who is on the pitch, how tired they are,
+ * how many of them are left and what the score is decide the next minute's
+ * chances. Goals come out of shots, shots out of chances, and every number on
+ * the stat panel is a count of things that happened rather than a second story
+ * told alongside the first.
  *
- * Home advantage: ~5-8% power boost, capped so it never overrides a much
- * stronger away side (gameplay-fair).
+ * The expected-goals arithmetic (attack against defence, the midfield edge,
+ * the shape overloads) is the same model as before, from lib/engine/power.ts.
+ * What changed is that it is re-read as the match changes.
  */
 import type { DBPlayer } from "@/lib/schema";
-import {
-  EMPTY_LINEUP,
-  isAvailable,
-  resolveLineup,
-  type SavedLineup,
-} from "@/lib/lineup";
+import { familiarity, freshness, slotRating, slotsOf, type Slot } from "@/lib/formations";
+import { EMPTY_LINEUP, isAvailable, resolveLineup, type SavedLineup } from "@/lib/lineup";
 import { DEFAULT_TACTICS, type Tactics } from "@/lib/tactics";
-import { buildCommentary } from "./commentary";
-import { lineExposure, teamPower, zoneEdge, type TeamPower } from "./power";
+import { buildCommentary, type ShotOrigin } from "./commentary";
+import type { SubPlanItem } from "@/lib/sub-plan";
+import { lineExposure, pressExposure, teamPower, zoneEdge, wingEdge, type TeamPower } from "./power";
+import { refereeFor } from "./referees";
 
 // ─── Types ────────────────────────────────────────────────────
 export type MatchEventType =
@@ -46,9 +44,18 @@ export type MatchEventType =
   | "card"
   | "sub"
   | "injury"
+  | "var"
   | "analysis"
   | "half"
   | "end";
+
+type SideKey = "home" | "away";
+
+/**
+ * A touch on the pitch. `x` runs from the home goal (0) to the away goal
+ * (100), `y` from one touchline to the other, for both sides alike.
+ */
+export type Touch = { id: string; x: number; y: number };
 
 export type MatchEvent = {
   minute: number;
@@ -58,16 +65,24 @@ export type MatchEvent = {
   scorerId?: string;
   assisterId?: string;
   cardPlayerId?: string;
-  side?: "home" | "away";
+  /** The person the moment is about when he is none of the three above. */
+  playerId?: string;
+  /** Substitutions: who came on (`playerId` is the one who went off). */
+  inId?: string;
+  side?: SideKey;
   /**
    * How much this moment matters, 0-3. The replay reads it to decide how
-   * long to hold on a line and whether to celebrate — a goal is a different
-   * event from a throw-in and the playback should feel that.
+   * long to hold on a line and whether to celebrate.
    */
   weight?: number;
   /** Running score after this event, so the replay can show a live scoreboard. */
   scoreHome?: number;
   scoreAway?: number;
+  /** Shots only: chance quality, how it arrived, and where the ball went. */
+  xg?: number;
+  origin?: ShotOrigin;
+  path?: Touch[];
+  end?: { x: number; y: number };
 };
 
 export type MatchStats = {
@@ -84,28 +99,16 @@ export type MatchStats = {
   crowdEnergy: number;
   refereeName: string;
   refereeStrictness: number; // 1 (lenient) – 5 (strict)
-  /** Expected goals, rounded to one decimal — the honest version of the score. */
+  /** Expected goals: the summed quality of the chances, to one decimal. */
   xgHome: number;
   xgAway: number;
+  /** Absent on matches played before the engine counted them. */
+  foulsHome?: number;
+  foulsAway?: number;
+  /** Rating and minutes for everyone who played, by player id. */
+  ratings?: Record<string, { r: number; m: number }>;
+  motmId?: string;
 };
-
-/**
- * Pool of named referees. `strictness`:
- *   1-2 → soft; players take risks, fewer cards
- *   3   → balanced
- *   4-5 → strict; cards fly, players slightly more cautious (less aggressive
- *         tactics nudged a tick down)
- */
-const REFEREES: Array<{ name: string; strictness: number }> = [
-  { name: "Halil Umut Meler", strictness: 4 },
-  { name: "Cüneyt Çakır", strictness: 3 },
-  { name: "Mete Kalkavan", strictness: 4 },
-  { name: "Ali Şansalan", strictness: 2 },
-  { name: "Yaşar Kemal Uğurlu", strictness: 3 },
-  { name: "Atilla Karaoğlan", strictness: 5 },
-  { name: "Ozan Ergün", strictness: 2 },
-  { name: "Volkan Bayarslan", strictness: 3 },
-];
 
 export type MatchSideUpdate = {
   clubId: string;
@@ -118,16 +121,13 @@ export type MatchSideUpdate = {
 export type PlayerUpdate = {
   playerId: string;
   rating: number;
+  minutes: number;
   goals: number;
   assists: number;
   yellow: number;
   red: number;
   injuredMinutes?: number; // if > 0, injury
-  /**
-   * Fitness burned in this match. Pressing and a high tempo are paid for
-   * here — without it the stamina cost printed on the tactic screen was a
-   * label with nothing behind it.
-   */
+  /** Fitness burned: scaled by minutes played, tactics, stamina and age. */
   fitnessDrain?: number;
 };
 
@@ -139,6 +139,8 @@ export type MatchResult = {
   homeUpdate: MatchSideUpdate;
   awayUpdate: MatchSideUpdate;
   playerUpdates: PlayerUpdate[];
+  /** Knock-out ties still level after extra time. */
+  shootout?: { home: number; away: number };
 };
 
 /** Kept as an alias so existing call sites read naturally. */
@@ -158,44 +160,144 @@ export type SimInput = {
   // Stadium quality 1-5; bigger pitches/crowds amplify home advantage and
   // the in-game crowd-energy stat.
   homeStadiumLevel?: number;
-  // Home prestige 0-100 (clubs.prestige); fans react more loudly to derby
-  // wins of high-prestige sides. Scaled into the crowd energy stat.
+  // Home prestige 0-100 (clubs.prestige). Scaled into the crowd energy stat.
   homePrestige?: number;
-  // Physio tier 0-3 per side. Scales injury chance × (1 - tier*0.18) and
-  // halves the lay-off length on a tier-3 staff.
+  // Physio tier 0-3 per side: fewer injuries, shorter lay-offs.
   homePhysioTier?: number;
   awayPhysioTier?: number;
-  // Pre-set in-match substitutions: at minute M, swap outId off → inId on.
-  // Engine validates inId exists in the squad and isn't already on the
-  // pitch. Up to 3 subs is the convention but the engine accepts more.
-  homeSubPlan?: Array<{ minute: number; outId: string; inId: string }>;
-  awaySubPlan?: Array<{ minute: number; outId: string; inId: string }>;
+  /**
+   * The manager's planned changes. A side with a plan makes those changes and
+   * no others, injuries aside; a side without one leaves it to the bench,
+   * who take off whoever is flagging.
+   */
+  homeSubPlan?: SubPlanItem[];
+  awaySubPlan?: SubPlanItem[];
   // The managers' saved team sheets. Omitted → the engine auto-picks.
   homeLineup?: SavedLineup;
   awayLineup?: SavedLineup;
+  /** A tie needs a winner: extra time, then penalties. */
+  knockout?: boolean;
   seed?: number;
 };
 
 // ─── RNG ──────────────────────────────────────────────────────
+/**
+ * mulberry32. The linear congruential generator this replaces has visibly
+ * correlated neighbours, which did not matter when a match drew forty numbers
+ * and does now that it draws a thousand.
+ */
 function createRng(seed: number | undefined) {
   if (seed === undefined) return Math.random;
   let s = seed >>> 0;
   return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 0xffffffff;
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-// ─── Line-up selection ────────────────────────────────────────
-// Delegated to lib/lineup.ts so the manager's saved team sheet is what
-// actually takes the field. The engine used to re-pick the best eleven by
-// `overall` here, which silently discarded whatever the manager arranged.
-function pickStarters(
-  squad: DBPlayer[],
-  formation: string,
-  saved: SavedLineup,
-): DBPlayer[] {
-  return resolveLineup(squad, formation, saved).starters;
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+
+// ─── Who does what ────────────────────────────────────────────
+// By the slot a man is standing in, not the position on his papers.
+
+/** Share of the side's shots. */
+const SHOOTS: Record<string, number> = {
+  GK: 0, CB: 0.5, LB: 0.8, RB: 0.8, CDM: 1.2, CM: 2.4, LM: 3.4, RM: 3.4,
+  AM: 4.6, LW: 5.4, RW: 5.4, CF: 8, ST: 8.5,
+};
+/** At corners the big men come up. */
+const HEADS: Record<string, number> = {
+  GK: 0, CB: 6, LB: 0.8, RB: 0.8, CDM: 2.4, CM: 1.8, LM: 1, RM: 1, AM: 1.4, LW: 1.4, RW: 1.4, CF: 5, ST: 7,
+};
+/** Share of the side's final balls, open play and crosses. */
+const CREATES: Record<string, number> = {
+  GK: 0.1, CB: 0.5, LB: 1.6, RB: 1.6, CDM: 1.6, CM: 3, LM: 3, RM: 3, AM: 4.6, LW: 3.6, RW: 3.6, CF: 2.6, ST: 1.8,
+};
+const CROSSES: Record<string, number> = {
+  GK: 0, CB: 0.05, LB: 3, RB: 3, CDM: 0.2, CM: 0.4, LM: 4, RM: 4, AM: 0.6, LW: 4, RW: 4, CF: 0.2, ST: 0.1,
+};
+const LAUNCHES: Record<string, number> = {
+  GK: 3, CB: 4, LB: 1.5, RB: 1.5, CDM: 2.5, CM: 1.5, LM: 0.5, RM: 0.5, AM: 0.4, LW: 0.2, RW: 0.2, CF: 0.6, ST: 0.6,
+};
+/** Who commits the fouls. */
+const FOULS: Record<string, number> = {
+  GK: 0.1, CB: 2.6, LB: 2.2, RB: 2.2, CDM: 3.2, CM: 2.2, LM: 1.3, RM: 1.3, AM: 1.2, LW: 1, RW: 1, CF: 1.2, ST: 1.4,
+};
+
+/** Average chance quality by how the move arrived. */
+const QUALITY: Record<Exclude<ShotOrigin, "penalty">, number> = {
+  open: 0.1, counter: 0.17, corner: 0.085, cross: 0.1, solo: 0.11, long: 0.11, freekick: 0.06,
+};
+const PENALTY_XG = 0.77;
+
+/**
+ * What goes wrong, how often, and for how long. One day is one match day, so
+ * these are matches missed; a torn ligament is most of a season.
+ */
+const INJURIES: ReadonlyArray<{ name: string; days: [number, number]; w: number }> = [
+  { name: "darbe", days: [1, 2], w: 4 },
+  { name: "adale zorlanması", days: [2, 5], w: 5 },
+  { name: "kasık ağrısı", days: [2, 4], w: 2 },
+  { name: "ayak bileği burkulması", days: [3, 7], w: 3 },
+  { name: "arka adale yırtığı", days: [8, 15], w: 1.2 },
+  { name: "diz bağı yaralanması", days: [18, 32], w: 0.3 },
+];
+
+const MAX_SUBS = 5;
+/** Minutes at which the bench looks at who is flagging, give or take a few. */
+const BENCH_LOOKS = [56, 64, 72, 79];
+
+// ─── State ────────────────────────────────────────────────────
+type OnPitch = { p: DBPlayer; slot: number; role: string; since: number; fam: number; booked: boolean };
+
+type Log = {
+  p: DBPlayer;
+  role: string;
+  minutes: number;
+  rating: number;
+  goals: number;
+  assists: number;
+  yellow: number;
+  red: number;
+  injuredDays: number;
+};
+
+type Side = {
+  key: SideKey;
+  name: string;
+  squad: DBPlayer[];
+  slots: Slot[];
+  tactics: Tactics;
+  on: Array<OnPitch | null>;
+  bench: DBPlayer[];
+  subsLeft: number;
+  plan: SubPlanItem[];
+  looks: number[];
+  physio: number;
+  boost: number;
+  power: TeamPower;
+  goals: number;
+  shots: number;
+  onTarget: number;
+  corners: number;
+  fouls: number;
+  cards: number;
+  xg: number;
+  /** Ordinary misses already narrated, so the feed stays readable. */
+  quiet: number;
+  /** Expected goals and shots per minute as things stand. */
+  rate: { xg: number; shots: number };
+  log: Map<string, Log>;
+};
+
+/** Fitness a player burns over a full ninety, given his side's tactics. */
+function drainPer90(p: DBPlayer, fatigue: number): number {
+  const engine = (p.physical - 70) * 0.05;
+  const age = p.age >= 32 ? 1.6 : p.age <= 21 ? -0.4 : 0;
+  return Math.max(5, 9.5 + fatigue - engine + age) * (p.position === "GK" ? 0.55 : 1);
 }
 
 /** Fill in any dial a caller left out, so the engine always sees seven. */
@@ -206,771 +308,714 @@ function normalizeTactics(t: Partial<Tactics> | undefined): Tactics {
 // ─── Simulate ─────────────────────────────────────────────────
 export function simulateMatch(input: SimInput): MatchResult {
   const rng = createRng(input.seed);
-  const homeTacticsIn = normalizeTactics(input.homeTactics);
-  const awayTacticsIn = normalizeTactics(input.awayTactics);
-
-  const homeStarters = pickStarters(
-    input.homeSquad,
-    homeTacticsIn.formation,
-    input.homeLineup ?? EMPTY_LINEUP,
-  );
-  const awayStarters = pickStarters(
-    input.awaySquad,
-    awayTacticsIn.formation,
-    input.awayLineup ?? EMPTY_LINEUP,
-  );
-
-  // Referee deterministically picked from the seed so replays match. The
-  // reference passes through to commentary + influences card frequency.
-  const referee = REFEREES[(input.seed ?? 0) % REFEREES.length];
-  const refStrict = referee.strictness;
+  const referee = refereeFor(input.seed ?? 0);
+  const strict = referee.strictness;
 
   // Stadium boost: base 2.5 + 0.5 per level above 1 (so L5 = +4.5 home).
-  const stadiumLevel = Math.max(1, Math.min(5, input.homeStadiumLevel ?? 1));
+  const stadiumLevel = clamp(input.homeStadiumLevel ?? 1, 1, 5);
   const homeBoost = 2.5 + (stadiumLevel - 1) * 0.5;
+  const derby = Boolean(input.homeCity) && input.homeCity === input.awayCity;
 
-  // Strict refs nudge both sides one tick down on the aggression dials. Effect
-  // is small — it should reshape risk-taking, not flip results.
-  const refShift = refStrict >= 4 ? -0.4 : refStrict <= 2 ? 0.3 : 0;
-  const shift = (t: Tactics): Tactics => ({
-    ...t,
-    mentality: t.mentality + refShift,
-    pressing: t.pressing + refShift,
-    aggression: t.aggression + refShift,
-  });
-  const homeT = shift(homeTacticsIn);
-  const awayT = shift(awayTacticsIn);
+  // Strict refs nudge both sides one tick down on the aggression dials.
+  const refShift = strict >= 4 ? -0.4 : strict <= 2 ? 0.3 : 0;
 
-  const homePower = teamPower(homeStarters, homeT, homeBoost);
-  const awayPower = teamPower(awayStarters, awayT, 0);
-
-  /*
-    ── Where the two shapes meet ──────────────────────────────────────────
-
-    Both sides' strengths are now priced AGAINST EACH OTHER rather than in
-    isolation, which is what makes the formation a decision:
-
-      - midfield is contested, so committing more bodies there than the
-        opponent is worth something. Five midfielders against three is the
-        oldest tactical idea in football and the model was completely blind to
-        it, because every unit score is a weighted mean and a mean does not
-        care how many terms it has.
-      - an attack is priced against the DEFENCE it is running at: three
-        forwards against a back five is a different proposition from three
-        against a back three.
-      - the defensive line is priced against the opponent's PACE, which is
-        what makes playing high a bet rather than a setting.
-
-    Everything here is relative and symmetric, so no shape is strictly better
-    than another — each one gives up somewhere in exchange for what it takes.
-  */
-  const homeMidEdge = zoneEdge(homePower.midWeight, awayPower.midWeight, 1.8);
-  const awayMidEdge = -homeMidEdge;
-
-  const homeAttack =
-    homePower.attack + zoneEdge(homePower.attackWeight, awayPower.defWeight, 5.2);
-  const awayAttack =
-    awayPower.attack + zoneEdge(awayPower.attackWeight, homePower.defWeight, 5.2);
-
-  /*
-    The attack/defence overload is applied ONCE, to the attack.
-
-    It was applied to both — the attacker gained `zoneEdge(myAttack,
-    theirDefence)` and the defender gained `zoneEdge(theirDefence, myAttack)`,
-    which is the same quantity with the sign flipped. Since every formation
-    commits more bodies to defence than to attack (a back four plus a keeper
-    against two or three forwards), that meant BOTH sides got a net defensive
-    bonus and scoring collapsed: equal squads went from 2.24 goals a match to
-    1.51, and two defensive setups produced a 57% draw rate.
-
-    One term, on the side doing the attacking. The defence's own strength is
-    already in `defense`, and how deep it sits is priced by lineExposure.
-  */
-  const homeDefense =
-    homePower.defense - lineExposure(homePower, awayPower, homeT.defLine);
-  const awayDefense =
-    awayPower.defense - lineExposure(awayPower, homePower, awayT.defLine);
-
-  const sameCityDerby =
-    Boolean(input.homeCity) &&
-    Boolean(input.awayCity) &&
-    input.homeCity === input.awayCity;
-  const stakesMultiplier = sameCityDerby ? 1.15 : 1.0;
-
-  // Expected goals: attack against the opponent's defence, nudged by who
-  // controls midfield. Divisors are deliberately large so a talent gap
-  // shifts the odds rather than guaranteeing a rout — a 15-point power
-  // advantage is worth about +0.6 xG, not +4.
-  const midEdge =
-    (homePower.midfield + homeMidEdge - (awayPower.midfield + awayMidEdge)) / 40;
-  const baseHome = 1.68;
-  const baseAway = 1.62;
-  const homeXG =
-    Math.min(
-      4.2,
-      Math.max(0.18, (homeAttack - awayDefense) / 24 + baseHome + midEdge),
-    ) * stakesMultiplier;
-  const awayXG =
-    Math.min(
-      4.2,
-      Math.max(0.18, (awayAttack - homeDefense) / 24 + baseAway - midEdge),
-    ) * stakesMultiplier;
-
-  // Poisson realization, capped at 7 goals per side.
-  const drawGoals = (lambda: number): number => {
-    const L = Math.exp(-lambda);
-    let k = 0;
-    let p = 1;
-    do {
-      k++;
-      p *= rng();
-    } while (p > L && k < 8);
-    return k - 1;
-  };
-
-  const homeScore = drawGoals(homeXG);
-  const awayScore = drawGoals(awayXG);
-
-  // ─── Stats first, timeline second ──────────────────────────
-  // Both must describe the same match, so there is exactly one source for
-  // "how many shots were there" and the feed narrates that number.
-  const shotCount = (xg: number, score: number, volume: number) =>
-    Math.max(score, Math.round((xg * 3.4 + 2 + rng() * 4) * volume));
-  const shotsHome = shotCount(homeXG, homeScore, homePower.shotVolume);
-  const shotsAway = shotCount(awayXG, awayScore, awayPower.shotVolume);
-  const onTarget = (shots: number, score: number) =>
-    Math.max(score, Math.min(shots, score + Math.round(rng() * 3 + shots * 0.22)));
-  const shotsOnHome = onTarget(shotsHome, homeScore);
-  const shotsOnAway = onTarget(shotsAway, awayScore);
-
-  // Possession: midfield control plus what each side's passing style pulls.
-  const homePoss = Math.round(
-    50 +
-      (homePower.midfield + homeMidEdge - (awayPower.midfield + awayMidEdge)) * 1.1 +
-      (homePower.possessionPull - awayPower.possessionPull) * 0.5,
-  );
-  const possessionHome = Math.max(28, Math.min(72, homePoss));
-
-  // Wide play produces corners; a narrow side wins fewer.
-  const cornerCount = (shots: number, width: number) =>
-    Math.max(0, Math.round(shots * 0.45 + (width - 2) * 0.8 + rng() * 2));
-  const cornersHome = cornerCount(shotsHome, homeTacticsIn.width);
-  const cornersAway = cornerCount(shotsAway, awayTacticsIn.width);
-
-  // Cards scale with the referee AND with how hard each side is going in.
-  const sideCards = (risk: number) =>
-    Math.max(
-      0,
-      Math.min(5, Math.round(((refStrict - 1) / 2 + rng() * 1.6) * risk)),
-    );
-  const cardsHomeCount = sideCards(homePower.cardRisk);
-  const cardsAwayCount = sideCards(awayPower.cardRisk);
-
-  // ─── Who does what ─────────────────────────────────────────
-  // Choose scorers biased to FWDs > MIDs > DEFs, weighted by `shooting` so a
-  // 90-shooting striker scores far more often than a 65-shooting one.
-  const pickScorer = (starters: DBPlayer[]): DBPlayer | undefined => {
-    if (starters.length === 0) return undefined;
-    const weighted = starters.flatMap((p) => {
-      const posWeight =
-        p.position === "FWD" ? 6 : p.position === "MID" ? 3 : p.position === "DEF" ? 1 : 0;
-      const copies = Math.max(1, Math.round((posWeight * p.shooting) / 70));
-      return Array(copies).fill(p) as DBPlayer[];
-    });
-    if (weighted.length === 0) return starters[0];
-    return weighted[Math.floor(rng() * weighted.length)] ?? starters[0];
-  };
-
-  // Assisters favour high-passing midfielders; forwards assist less often.
-  const pickAssister = (
-    starters: DBPlayer[],
-    excludeId: string,
-  ): DBPlayer | undefined => {
-    if (rng() < 0.25) return undefined; // solo goal
-    const pool = starters.filter((p) => p.id !== excludeId && p.position !== "GK");
-    if (pool.length === 0) return undefined;
-    const weighted = pool.flatMap((p) => {
-      const posWeight = p.position === "MID" ? 4 : p.position === "FWD" ? 2 : 1;
-      const copies = Math.max(1, Math.round((posWeight * p.passing) / 70));
-      return Array(copies).fill(p) as DBPlayer[];
-    });
-    if (weighted.length === 0) return undefined;
-    return weighted[Math.floor(rng() * weighted.length)];
-  };
-
-  const keeperOf = (starters: DBPlayer[]) =>
-    starters.find((p) => p.position === "GK");
-
-  // Compute who's on the pitch for `side` at `minute`, applying every valid
-  // sub up to that point.
-  const computePoolAt = (side: "home" | "away", minute: number): DBPlayer[] => {
-    const original = side === "home" ? homeStarters : awayStarters;
-    const squad = side === "home" ? input.homeSquad : input.awaySquad;
-    const plan =
-      side === "home" ? (input.homeSubPlan ?? []) : (input.awaySubPlan ?? []);
-    const pool = [...original];
-    for (const sub of [...plan].sort((a, b) => a.minute - b.minute)) {
-      if (sub.minute > minute) break;
-      const inP = squad.find((p) => p.id === sub.inId);
-      if (!inP) continue;
-      // A sub plan is written days before kick-off. By match day the player
-      // named may have been injured or banned.
-      if (!isAvailable(inP)) continue;
-      if (pool.some((p) => p.id === inP.id)) continue;
-      const idx = pool.findIndex((p) => p.id === sub.outId);
-      if (idx < 0) continue;
-      pool[idx] = inP;
+  const pick = <T>(items: readonly T[], weight: (t: T) => number): T | undefined => {
+    const w = items.map((t) => Math.max(0, weight(t)));
+    const total = w.reduce((a, b) => a + b, 0);
+    if (total <= 0) return undefined;
+    let r = rng() * total;
+    for (let i = 0; i < items.length; i++) {
+      r -= w[i];
+      if (r < 0) return items[i];
     }
-    return pool;
+    return items[items.length - 1];
   };
 
-  // ─── Moment assembly ───────────────────────────────────────
-  type Moment =
-    | { minute: number; kind: "goal"; side: "home" | "away" }
-    | { minute: number; kind: "save" | "miss" | "chance" | "corner" | "duel"; side: "home" | "away" }
-    | { minute: number; kind: "card"; side: "home" | "away" }
-    | { minute: number; kind: "injury"; side: "home" | "away" }
-    | { minute: number; kind: "analysis" };
-
-  const moments: Moment[] = [];
-  const minuteIn = (lo: number, hi: number) =>
-    Math.floor(lo + rng() * (hi - lo));
-
-  // Goals, spread across the 90 with a light second-half bias.
-  for (let i = 0; i < homeScore; i++)
-    moments.push({ minute: minuteIn(3, 92), kind: "goal", side: "home" });
-  for (let i = 0; i < awayScore; i++)
-    moments.push({ minute: minuteIn(3, 92), kind: "goal", side: "away" });
-
-  // Saves = shots on target that were not goals. Misses = the rest of the
-  // shots. Narrate a readable subset rather than all of them: a feed with
-  // fourteen identical "shot off target" lines is noise, not drama.
-  const addMany = (
-    n: number,
-    kind: "save" | "miss" | "corner" | "duel",
-    side: "home" | "away",
-  ) => {
-    for (let i = 0; i < n; i++)
-      moments.push({ minute: minuteIn(2, 91), kind, side });
+  const makeSide = (key: SideKey): Side => {
+    const isHome = key === "home";
+    const squad = isHome ? input.homeSquad : input.awaySquad;
+    const own = normalizeTactics(isHome ? input.homeTactics : input.awayTactics);
+    const saved = (isHome ? input.homeLineup : input.awayLineup) ?? EMPTY_LINEUP;
+    const sheet = resolveLineup(squad, own.formation, saved);
+    const slots = slotsOf(own.formation);
+    const log = new Map<string, Log>();
+    const on = sheet.slots.map((p, slot) => {
+      if (!p) return null;
+      const role = slots[slot].r;
+      log.set(p.id, blank(p, role));
+      return { p, slot, role, since: 0, fam: familiarity(p, role), booked: false };
+    });
+    const plan = (isHome ? input.homeSubPlan : input.awaySubPlan) ?? [];
+    return {
+      key,
+      name: isHome ? input.homeClubName : input.awayClubName,
+      squad,
+      slots,
+      tactics: {
+        ...own,
+        mentality: own.mentality + refShift,
+        pressing: own.pressing + refShift,
+        aggression: own.aggression + refShift,
+      },
+      on,
+      bench: sheet.bench,
+      subsLeft: MAX_SUBS,
+      plan: [...plan].sort((a, b) => a.minute - b.minute),
+      looks: BENCH_LOOKS.map((m) => m + Math.floor(rng() * 7)),
+      physio: (isHome ? input.homePhysioTier : input.awayPhysioTier) ?? 0,
+      boost: isHome ? homeBoost : 0,
+      power: teamPower([], own, 0),
+      goals: 0, shots: 0, onTarget: 0, corners: 0, fouls: 0, cards: 0, xg: 0, quiet: 0,
+      rate: { xg: 0, shots: 0 },
+      log,
+    };
   };
-  addMany(Math.min(4, shotsOnHome - homeScore), "save", "home");
-  addMany(Math.min(4, shotsOnAway - awayScore), "save", "away");
-  addMany(Math.min(3, shotsHome - shotsOnHome), "miss", "home");
-  addMany(Math.min(3, shotsAway - shotsOnAway), "miss", "away");
-  addMany(Math.min(2, cornersHome), "corner", "home");
-  addMany(Math.min(2, cornersAway), "corner", "away");
-  addMany(1 + Math.floor(rng() * 2), "duel", rng() < 0.5 ? "home" : "away");
 
-  for (let i = 0; i < cardsHomeCount; i++)
-    moments.push({ minute: minuteIn(8, 90), kind: "card", side: "home" });
-  for (let i = 0; i < cardsAwayCount; i++)
-    moments.push({ minute: minuteIn(8, 90), kind: "card", side: "away" });
+  function blank(p: DBPlayer, role: string): Log {
+    return { p, role, minutes: 0, rating: 0, goals: 0, assists: 0, yellow: 0, red: 0, injuredDays: 0 };
+  }
 
-  // Two tactical beats, one per half, so the feed has a pulse between events.
-  moments.push({ minute: minuteIn(20, 38), kind: "analysis" });
-  moments.push({ minute: minuteIn(55, 76), kind: "analysis" });
-
-  // Injuries: rolled here so the moment appears in the feed at the minute it
-  // happened rather than being a silent status change after full time.
-  const injured: Array<{ player: DBPlayer; days: number }> = [];
-  const rollInjury = (
-    starters: DBPlayer[],
-    physioTier: number,
-    risk: number,
-    side: "home" | "away",
-  ) => {
-    if (starters.length === 0) return;
-    const incidenceScale = Math.max(0.1, 1 - physioTier * 0.18) * risk;
-    const durationScale = Math.max(0.4, 1 - physioTier * 0.25);
-    if (rng() >= 0.07 * incidenceScale) return;
-    const p = starters[Math.floor(rng() * starters.length)];
-    if (!p) return;
-    injured.push({ player: p, days: Math.max(1, Math.ceil(rng() * 10 * durationScale)) });
-    moments.push({ minute: minuteIn(15, 85), kind: "injury", side });
+  const home = makeSide("home");
+  const away = makeSide("away");
+  const other = (s: Side) => (s === home ? away : home);
+  const pitch = (s: Side) => s.on.filter((o): o is OnPitch => o !== null);
+  const rate = (s: Side, id: string, delta: number) => {
+    const l = s.log.get(id);
+    if (l) l.rating += delta;
   };
-  rollInjury(homeStarters, input.homePhysioTier ?? 0, homePower.injuryRisk, "home");
-  rollInjury(awayStarters, input.awayPhysioTier ?? 0, awayPower.injuryRisk, "away");
 
-  moments.sort((a, b) => a.minute - b.minute);
+  const fitnessNow = (s: Side, o: OnPitch, minute: number) =>
+    Math.max(35, o.p.fitness - (drainPer90(o.p, s.power.fatigue) * 1.5 * (minute - o.since)) / 90);
 
-  // ─── Resolve moments into events ───────────────────────────
-  type GoalRecord = {
-    minute: number;
-    side: "home" | "away";
-    scorer: DBPlayer;
-    assister?: DBPlayer;
+  /**
+   * What the score does to a plan. A side behind late on commits men forward
+   * and leaves space; a side ahead sits on it. Small, and symmetrical.
+   */
+  const urgency = (s: Side, minute: number): Tactics => {
+    const diff = s.goals - other(s).goals;
+    if (diff === 0 || minute < 60) return s.tactics;
+    const late = minute >= 76 ? 1 : 0.5;
+    return diff < 0
+      ? { ...s.tactics, mentality: s.tactics.mentality + late, tempo: s.tactics.tempo + late * 0.6 }
+      : { ...s.tactics, mentality: s.tactics.mentality - late * 0.7 };
   };
-  type CardRecord = {
-    minute: number;
-    side: "home" | "away";
-    player: DBPlayer;
-    kind: "yellow" | "red";
+
+  let possessionSum = 0;
+  let possessionTicks = 0;
+  let possession = 50;
+
+  /** Re-price both sides against each other from who is on the pitch NOW. */
+  const reprice = (minute: number) => {
+    for (const s of [home, away]) {
+      s.power = teamPower(
+        pitch(s).map((o) => ({
+          position: o.p.position,
+          role: o.role,
+          familiarity: o.fam,
+          pace: o.p.pace,
+          shooting: o.p.shooting,
+          passing: o.p.passing,
+          defending: o.p.defending,
+          physical: o.p.physical,
+          goalkeeping: o.p.goalkeeping,
+          overall: o.p.overall,
+          morale: o.p.morale,
+          fitness: fitnessNow(s, o, minute),
+        })),
+        urgency(s, minute),
+        s.boost,
+      );
+    }
+    const h = home.power;
+    const a = away.power;
+    /*
+      Both sides are priced AGAINST EACH OTHER, which is what makes the
+      formation a decision: midfield is contested, an attack is measured
+      against the defence it runs at, and a high line is a bet on how quick
+      the men running behind it are. The overload term sits on the attacking
+      side only; applying its mirror image to the defence as well double
+      counted it and took a third of the goals out of the game.
+    */
+    const midGap = h.midfield - a.midfield + zoneEdge(h.midWeight, a.midWeight, 1);
+    const attack = (me: Side, them: Side) =>
+      me.power.attack +
+      zoneEdge(me.power.attackWeight, them.power.defWeight, 6.1) +
+      wingEdge(me.power, them.power) -
+      them.power.defense +
+      lineExposure(them.power, me.power, them.tactics.defLine) +
+      pressExposure(them.tactics.pressing, me.tactics.passingStyle);
+    /*
+      Proportional, not additive. Adding a fixed slice of a goal to both sides
+      of an open game helped the weaker one more, because a slice is a bigger
+      share of a small number: shutting up shop was then the worst plan
+      available to exactly the teams who need it.
+    */
+    const per90 = (gap: number, base: number, edge: number) =>
+      clamp(base * Math.exp(gap / 38 + edge / 58), 0.12, 4.6) * (derby ? 1.1 : 1);
+    for (const [s, base, edge] of [[home, 1.55, midGap], [away, 1.43, -midGap]] as const) {
+      const xg = per90(attack(s, other(s)), base, edge);
+      s.rate = { xg: xg / 90, shots: (Math.max(4.5, xg * 3.4 + 5) * s.power.shotVolume) / 90 };
+    }
+    possession = clamp(50 + midGap * 1.1 + (h.possessionPull - a.possessionPull) * 0.5, 26, 74);
   };
-  const goalRecords: GoalRecord[] = [];
-  const cardRecords: CardRecord[] = [];
 
-  // Share of cards that are red. Real football sends someone off in roughly
-  // one match in eight.
-  const redChance = 0.012 + 0.006 * refStrict;
-
+  // ─── The feed ──────────────────────────────────────────────
   const events: MatchEvent[] = [];
-  events.push({
-    minute: 0,
-    icon: "🎬",
-    type: "start",
-    weight: 1,
-    scoreHome: 0,
-    scoreAway: 0,
-    text: buildCommentary.kickoff({
-      homeClubName: input.homeClubName,
-      awayClubName: input.awayClubName,
-      referee: referee.name,
-      strictness: refStrict,
-      derby: sameCityDerby,
-      crowd: 50 + (stadiumLevel - 1) * 6 + ((input.homePrestige ?? 50) - 50) * 0.15,
-    }),
+  const emit = (e: Omit<MatchEvent, "scoreHome" | "scoreAway">) => {
+    events.push({ ...e, scoreHome: home.goals, scoreAway: away.goals });
+  };
+
+  /** Where a slot sits when its side is attacking, in pitch coordinates. */
+  const at = (s: Side, x: number, y: number) => ({
+    x: Math.round(clamp(s.key === "home" ? x : 100 - x, 0, 100)),
+    y: Math.round(clamp(s.key === "home" ? y : 100 - y, 0, 100)),
   });
+  const touch = (s: Side, id: string, x: number, y: number): Touch => ({ id, ...at(s, x, y) });
+  const flank = (s: Side, o: OnPitch | undefined) => {
+    const x = o ? s.slots[o.slot].x : 50;
+    return x < 42 ? 0 : x > 58 ? 1 : rng() < 0.5 ? 0 : 1;
+  };
 
-  let runningHome = 0;
-  let runningAway = 0;
-  let halfInserted = false;
-
-  const clubName = (side: "home" | "away") =>
-    side === "home" ? input.homeClubName : input.awayClubName;
-  const tacticsOf = (side: "home" | "away") =>
-    side === "home" ? homeTacticsIn : awayTacticsIn;
-
-  /** How the goal arrived — read off the scoring side's own tactics. */
-  const rollOrigin = (side: "home" | "away"): GoalCtxOrigin => {
-    const t = tacticsOf(side);
-    const table: Array<[GoalCtxOrigin, number]> = [
+  // ─── Shots ─────────────────────────────────────────────────
+  const rollOrigin = (s: Side): Exclude<ShotOrigin, "penalty" | "freekick"> => {
+    const t = s.tactics;
+    const table: Array<["open" | "counter" | "corner" | "cross" | "solo" | "long", number]> = [
       ["cross", 0.1 + t.width * 0.05],
       ["long", 0.04 + t.passingStyle * 0.045],
-      ["counter", 0.08 + (4 - t.mentality) * 0.025 + (4 - t.defLine) * 0.02],
-      ["corner", 0.12],
+      ["counter", 0.06 + (4 - t.mentality) * 0.022 + (4 - t.defLine) * 0.018],
+      ["corner", 0.15],
       ["solo", 0.1],
-      ["open", 0.28],
+      ["open", 0.3],
     ];
-    const total = table.reduce((s, [, w]) => s + w, 0);
-    let r = rng() * total;
-    for (const [k, w] of table) {
-      r -= w;
-      if (r <= 0) return k;
-    }
-    return "open";
+    return (pick(table, ([, w]) => w) ?? table[5])[0];
   };
 
-  for (const m of moments) {
-    // Half-time goes in at the right point in the narrative, not appended
-    // after the loop — where it used to report the FULL-TIME score.
-    if (!halfInserted && m.minute > 45) {
-      events.push({
-        minute: 45,
-        icon: "⏸",
-        type: "half",
-        weight: 1,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
-        text: buildCommentary.halfTime({
-          homeClubName: input.homeClubName,
-          awayClubName: input.awayClubName,
-          home: runningHome,
-          away: runningAway,
-        }),
-      });
-      halfInserted = true;
+  const shoot = (s: Side, minute: number, origin: ShotOrigin) => {
+    const foe = other(s);
+    const men = pitch(s);
+    const outfield = men.filter((o) => o.role !== "GK");
+    if (outfield.length === 0) return;
+    const keeper = pitch(foe).find((o) => o.role === "GK");
+
+    const skill = (o: OnPitch) => o.p.shooting * o.fam;
+    const dead = origin === "penalty" || origin === "freekick";
+    const shooter = dead
+      ? outfield.reduce((a, b) =>
+          (origin === "penalty" ? skill(b) > skill(a) : skill(b) + b.p.passing > skill(a) + a.p.passing) ? b : a)
+      : pick(outfield, (o) => ((origin === "corner" ? HEADS : SHOOTS)[o.role] ?? 1) * Math.pow(skill(o) / 70, 2));
+    if (!shooter) return;
+
+    const creators = origin === "cross" ? CROSSES : origin === "long" ? LAUNCHES : CREATES;
+    const assister =
+      dead || origin === "solo" || rng() < 0.12
+        ? undefined
+        : pick(men.filter((o) => o !== shooter), (o) => (creators[o.role] ?? 1) * Math.pow(o.p.passing / 70, 2));
+
+    // Quality: the move's own average, scaled so that a side's shots add up to
+    // the expected goals its football deserves.
+    let xg: number;
+    if (origin === "penalty") xg = PENALTY_XG;
+    else {
+      const fair = s.rate.xg / Math.max(0.001, s.rate.shots);
+      xg = clamp(QUALITY[origin] * (0.35 + rng() * 1.3) * (fair / 0.112), 0.015, 0.62);
     }
+    // The finisher against the men who usually shoot for this side; how good
+    // the side is as a whole, and the keeper's share, are already in the rate.
+    const usual = outfield.reduce((sum, o) => sum + (SHOOTS[o.role] ?? 1) * skill(o), 0) /
+      Math.max(0.1, outfield.reduce((sum, o) => sum + (SHOOTS[o.role] ?? 1), 0));
+    const finish = 1 + clamp((skill(shooter) - usual) / 80, -0.3, 0.3);
+    const stop = keeper ? clamp((keeper.p.goalkeeping * keeper.fam - 82) / 260, -0.08, 0.08) : -0.6;
+    const chance = clamp(xg * finish - (origin === "penalty" ? stop : 0), 0.01, 0.94);
 
-    if (m.kind === "analysis") {
-      const gap = homePower.midfield - awayPower.midfield;
-      const mood =
-        Math.abs(gap) >= 6 ? "dominant" : homeXG + awayXG >= 3.2 ? "open" : "tight";
-      events.push({
-        minute: m.minute,
-        icon: "🧠",
-        type: "analysis",
-        weight: 0,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
-        text: buildCommentary.analysis(
-          { mood, clubName: gap >= 0 ? input.homeClubName : input.awayClubName },
-          rng,
-        ),
-      });
-      continue;
+    s.shots++;
+    s.xg += xg;
+
+    // The picture: where the ball travelled on its way to the shot.
+    const near = clamp(76 + Math.sqrt(xg) * 34, 74, 95);
+    const spot = origin === "penalty" ? { x: 89, y: 50 }
+      : origin === "corner" ? { x: 92 + rng() * 3, y: 42 + rng() * 16 }
+        : { x: near + rng() * 3, y: 50 + (rng() - 0.5) * (origin === "freekick" ? 34 : 60 - (near - 74) * 1.7) };
+    const path: Touch[] = [];
+    if (assister) {
+      const wing = flank(s, assister);
+      const from = origin === "cross" ? { x: 86 + rng() * 9, y: wing ? 93 : 7 }
+        : origin === "corner" ? { x: 100, y: wing ? 100 : 0 }
+          : origin === "long" ? { x: 18 + rng() * 14, y: 32 + rng() * 36 }
+            : origin === "counter" ? { x: 50 + rng() * 14, y: 22 + rng() * 56 }
+              : { x: spot.x - 10 - rng() * 10, y: clamp(spot.y + (rng() - 0.5) * 50, 8, 92) };
+      const starter = pick(outfield.filter((o) => o !== shooter && o !== assister), (o) => LAUNCHES[o.role] ?? 1);
+      if (starter && origin !== "corner" && origin !== "long") {
+        path.push(touch(s, starter.p.id, from.x - 18 - rng() * 12, clamp(from.y + (rng() - 0.5) * 50, 10, 90)));
+      }
+      path.push(touch(s, assister.p.id, from.x, from.y));
+    } else if (origin === "solo") {
+      path.push(touch(s, shooter.p.id, spot.x - 28 - rng() * 12, clamp(spot.y + (rng() - 0.5) * 40, 10, 90)));
     }
+    path.push(touch(s, shooter.p.id, spot.x, spot.y));
 
-    const pool = computePoolAt(m.side, m.minute);
-    if (pool.length === 0) continue;
+    const base = {
+      minute, side: s.key, xg: Number(xg.toFixed(2)), origin, path,
+      playerId: shooter.p.id,
+    };
+    const names = { player: shooter.p.name, clubName: s.name };
 
-    if (m.kind === "goal") {
-      const scorer = pickScorer(pool);
-      if (!scorer) continue;
-      const assister = pickAssister(pool, scorer.id);
-      if (m.side === "home") runningHome++;
-      else runningAway++;
-      goalRecords.push({ minute: m.minute, side: m.side, scorer, assister });
-
-      const forSide = m.side === "home" ? runningHome : runningAway;
-      const againstSide = m.side === "home" ? runningAway : runningHome;
+    // ── In ──
+    if (rng() < chance) {
+      if (!dead && origin !== "corner" && origin !== "solo" && rng() < 0.04) {
+        emit({
+          ...base, icon: "🚫", type: "var", weight: 2,
+          end: at(s, 100, 46 + rng() * 8),
+          text: buildCommentary.offside(names, rng),
+        });
+        s.shots--;
+        s.xg -= xg;
+        return;
+      }
+      s.goals++;
+      s.onTarget++;
+      const l = s.log.get(shooter.p.id);
+      if (l) l.goals++;
+      rate(s, shooter.p.id, origin === "penalty" ? 0.7 : 1);
+      if (assister) {
+        const a = s.log.get(assister.p.id);
+        if (a) a.assists++;
+        rate(s, assister.p.id, 0.6);
+      }
+      if (keeper) rate(foe, keeper.p.id, -0.34 + xg * 0.3);
+      for (const o of pitch(foe)) if (/^(CB|LB|RB)$/.test(o.role)) rate(foe, o.p.id, -0.16);
       const state =
-        forSide === 1 && againstSide === 0
-          ? "opened"
-          : forSide === againstSide
-            ? "equalised"
-            : forSide === againstSide + 1
-              ? "ahead"
-              : forSide > againstSide
-                ? "extended"
-                : "consolation";
-
-      events.push({
-        minute: m.minute,
-        icon: "⚽",
-        type: "goal",
-        weight: 3,
-        side: m.side,
-        scorerId: scorer.id,
-        assisterId: assister?.id,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
+        s.goals === 1 && foe.goals === 0 ? "opened"
+          : s.goals === foe.goals ? "equalised"
+            : s.goals === foe.goals + 1 ? "ahead"
+              : s.goals > foe.goals ? "extended" : "consolation";
+      emit({
+        ...base, icon: "⚽", type: "goal", weight: 3,
+        playerId: undefined, scorerId: shooter.p.id, assisterId: assister?.p.id,
+        end: at(s, 100, 45.5 + rng() * 9),
         text: buildCommentary.goal(
           {
-            scorer: scorer.name,
-            assister: assister?.name,
-            minute: m.minute,
-            scoringClubName: clubName(m.side),
-            concedingClubName: clubName(m.side === "home" ? "away" : "home"),
-            runningHome,
-            runningAway,
-            derby: sameCityDerby,
-            origin: rollOrigin(m.side),
-            state,
+            scorer: shooter.p.name, assister: assister?.p.name, minute,
+            scoringClubName: s.name, concedingClubName: foe.name,
+            runningHome: home.goals, runningAway: away.goals, derby, origin, state,
           },
           rng,
         ),
       });
-      continue;
+      reprice(minute);
+      return;
     }
 
-    if (m.kind === "card") {
-      const eligible = pool.filter((p) => p.position !== "GK");
-      if (eligible.length === 0) continue;
-      // Hard tacklers are the ones who get booked: weight by how much of the
-      // player's game is physical contact.
-      const weighted = eligible.flatMap((p) => {
-        const w = p.position === "DEF" ? 3 : p.position === "MID" ? 3 : 1;
-        return Array(w).fill(p) as DBPlayer[];
+    // ── Not in ──
+    const r = rng();
+    const big = xg >= 0.2;
+    if (origin === "penalty") {
+      const saved = r < 0.72 && keeper;
+      if (saved) {
+        s.onTarget++;
+        rate(foe, keeper.p.id, 1);
+      }
+      rate(s, shooter.p.id, -0.7);
+      emit({
+        ...base, icon: saved ? "🧤" : "↗", type: saved ? "save" : "miss", weight: 3,
+        end: saved ? at(s, 98, 47 + rng() * 6) : at(s, 100, rng() < 0.5 ? 41 : 59),
+        text: saved
+          ? buildCommentary.penaltySaved({ player: shooter.p.name, keeper: keeper.p.name }, rng)
+          : buildCommentary.penaltyMissed(names, rng),
       });
-      const victim = weighted[Math.floor(rng() * weighted.length)];
-      const kind: "yellow" | "red" = rng() < redChance ? "red" : "yellow";
-      cardRecords.push({ minute: m.minute, side: m.side, player: victim, kind });
-      events.push({
-        minute: m.minute,
-        icon: kind === "red" ? "🟥" : "🟨",
-        type: "card",
-        weight: kind === "red" ? 2 : 1,
-        side: m.side,
-        cardPlayerId: victim.id,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
-        text: buildCommentary.card(
-          { player: victim.name, minute: m.minute, kind },
-          rng,
-        ),
-      });
-      continue;
+      return;
     }
-
-    if (m.kind === "injury") {
-      const hurt = injured.find((i) =>
-        pool.some((p) => p.id === i.player.id),
-      );
-      if (!hurt) continue;
-      events.push({
-        minute: m.minute,
-        icon: "🩹",
-        type: "injury",
-        weight: 2,
-        side: m.side,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
-        text: buildCommentary.injury({ player: hurt.player.name }, rng),
+    if (r < 0.29 && keeper) {
+      s.onTarget++;
+      rate(s, shooter.p.id, 0.08);
+      rate(foe, keeper.p.id, 0.16 + xg * 0.8);
+      emit({
+        ...base, icon: "🧤", type: "save", weight: big ? 2 : 1,
+        end: at(s, 98, 46 + rng() * 8),
+        text: buildCommentary.save({ player: shooter.p.name, keeper: keeper.p.name }, rng),
       });
-      continue;
+      if (rng() < 0.35) corner(s, minute);
+      return;
     }
-
-    if (m.kind === "corner") {
-      events.push({
-        minute: m.minute,
-        icon: "🚩",
-        type: "corner",
-        weight: 0,
-        side: m.side,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
-        text: buildCommentary.corner({ clubName: clubName(m.side) }, rng),
+    if (r < 0.32) {
+      emit({
+        ...base, icon: "↗", type: "miss", weight: 2, end: at(s, 100, rng() < 0.5 ? 45 : 55),
+        text: buildCommentary.woodwork(names, rng),
       });
-      continue;
+      return;
     }
-
-    if (m.kind === "duel") {
-      const p = pool[Math.floor(rng() * pool.length)];
-      events.push({
-        minute: m.minute,
-        icon: "⚔",
-        type: "duel",
-        weight: 0,
-        side: m.side,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
-        text: buildCommentary.duel(
-          { player: p.name, clubName: clubName(m.side) },
-          rng,
-        ),
-      });
-      continue;
-    }
-
-    // save / miss — the shots that did not go in.
-    const shooter = pickScorer(pool);
-    if (!shooter) continue;
-    if (m.kind === "save") {
-      const keeper = keeperOf(
-        computePoolAt(m.side === "home" ? "away" : "home", m.minute),
-      );
-      events.push({
-        minute: m.minute,
-        icon: "🧤",
-        type: "save",
-        weight: 2,
-        side: m.side,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
-        text: keeper
-          ? buildCommentary.save({ player: shooter.name, keeper: keeper.name }, rng)
-          : buildCommentary.chance(
-              { player: shooter.name, clubName: clubName(m.side) },
-              rng,
-            ),
-      });
-    } else {
-      events.push({
-        minute: m.minute,
-        icon: "↗",
-        type: "miss",
-        weight: 1,
-        side: m.side,
-        scoreHome: runningHome,
-        scoreAway: runningAway,
-        text: buildCommentary.miss(
-          { player: shooter.name, clubName: clubName(m.side) },
-          rng,
-        ),
+    rate(s, shooter.p.id, big ? -0.14 : -0.02);
+    const blocked = r < 0.56;
+    // Ordinary misses are counted always and narrated a handful of times: a
+    // feed with fourteen "wide of the post" lines is noise, not drama.
+    if (big || s.quiet < 5) {
+      if (!big) s.quiet++;
+      emit({
+        ...base, icon: "↗", type: blocked ? "chance" : "miss", weight: big ? 2 : 1,
+        end: blocked ? at(s, spot.x + 3, spot.y + (rng() - 0.5) * 6) : at(s, 100, rng() < 0.5 ? 34 + rng() * 8 : 58 + rng() * 8),
+        text: blocked ? buildCommentary.chance(names, rng) : buildCommentary.miss(names, rng),
       });
     }
-  }
+    if (blocked && rng() < 0.4) corner(s, minute);
+  };
 
-  // Substitutions. Only the swaps that ACTUALLY happened are announced — the
-  // previous version narrated every planned swap, including ones the engine
-  // had rejected, so the report described a change that never took place.
-  for (const side of ["home", "away"] as const) {
-    const plan = side === "home" ? (input.homeSubPlan ?? []) : (input.awaySubPlan ?? []);
-    const squad = side === "home" ? input.homeSquad : input.awaySquad;
-    const pool = [...(side === "home" ? homeStarters : awayStarters)];
-    for (const sub of [...plan].sort((a, b) => a.minute - b.minute)) {
-      const subIn = squad.find((p) => p.id === sub.inId);
-      const subOut = squad.find((p) => p.id === sub.outId);
-      if (!subIn || !subOut) continue;
-      if (!isAvailable(subIn)) continue;
-      if (pool.some((p) => p.id === subIn.id)) continue;
-      const idx = pool.findIndex((p) => p.id === sub.outId);
-      if (idx < 0) continue;
-      pool[idx] = subIn;
-      events.push({
-        minute: sub.minute,
-        icon: "🔄",
-        type: "sub",
-        weight: 1,
-        side,
-        text: `Değişiklik: ${subOut.name} çıktı, ${subIn.name} oyuna girdi.`,
-      });
-    }
-  }
-
-  if (!halfInserted) {
-    events.push({
-      minute: 45,
-      icon: "⏸",
-      type: "half",
-      weight: 1,
-      scoreHome: runningHome,
-      scoreAway: runningAway,
-      text: buildCommentary.halfTime({
-        homeClubName: input.homeClubName,
-        awayClubName: input.awayClubName,
-        home: goalRecords.filter((g) => g.side === "home" && g.minute <= 45).length,
-        away: goalRecords.filter((g) => g.side === "away" && g.minute <= 45).length,
-      }),
+  function corner(s: Side, minute: number) {
+    s.corners++;
+    if (rng() >= 0.3) return;
+    emit({
+      minute, icon: "🚩", type: "corner", weight: 0, side: s.key,
+      text: buildCommentary.corner({ clubName: s.name }, rng),
     });
   }
 
-  events.sort((a, b) => a.minute - b.minute);
-  events.push({
-    minute: 90,
-    icon: "🏁",
-    type: "end",
-    weight: 2,
-    scoreHome: homeScore,
-    scoreAway: awayScore,
-    text: buildCommentary.fullTime({
-      homeClubName: input.homeClubName,
-      awayClubName: input.awayClubName,
-      home: homeScore,
-      away: awayScore,
+  // ─── Changes ───────────────────────────────────────────────
+  const swap = (s: Side, out: OnPitch, inP: DBPlayer, minute: number) => {
+    leave(s, out, minute);
+    s.subsLeft--;
+    s.bench = s.bench.filter((p) => p.id !== inP.id);
+    s.on[out.slot] = { p: inP, slot: out.slot, role: out.role, since: minute, fam: familiarity(inP, out.role), booked: false };
+    s.log.set(inP.id, blank(inP, out.role));
+    emit({
+      minute, icon: "🔄", type: "sub", weight: 1, side: s.key,
+      playerId: out.p.id, inId: inP.id,
+      text: `Değişiklik: ${out.p.name} çıktı, ${inP.name} oyuna girdi.`,
+    });
+  };
+  /** Off the pitch, for whatever reason: bank his minutes. */
+  const leave = (s: Side, o: OnPitch, minute: number) => {
+    const l = s.log.get(o.p.id);
+    if (l) l.minutes += minute - o.since;
+    s.on[o.slot] = null;
+  };
+  /** Never bring back someone who has already played, or cannot. */
+  const fresh = (s: Side, p: DBPlayer) => isAvailable(p) && !s.log.has(p.id);
+  const cover = (s: Side, role: string): DBPlayer | undefined => {
+    const options = s.bench.filter((p) => fresh(s, p));
+    return options.reduce<DBPlayer | undefined>(
+      (best, p) => (!best || slotRating(p, role) > slotRating(best, role) ? p : best),
+      undefined,
+    );
+  };
+
+  const plannedChanges = (s: Side, minute: number): boolean => {
+    let changed = false;
+    for (const item of s.plan) {
+      if (item.minute !== minute || s.subsLeft === 0) continue;
+      const out = pitch(s).find((o) => o.p.id === item.outId);
+      // A plan is written days before kick-off: by now the man named may be
+      // injured, banned, sold, or already on.
+      const inP = s.squad.find((p) => p.id === item.inId);
+      if (!out || !inP || !fresh(s, inP)) continue;
+      swap(s, out, inP, minute);
+      changed = true;
+    }
+    return changed;
+  };
+
+  /** No plan: whoever is flagging most comes off for the best man available. */
+  const benchChanges = (s: Side, minute: number): boolean => {
+    if (s.plan.length > 0) return false;
+    let changed = false;
+    for (let n = 0; n < (minute < 60 ? 1 : 2) && s.subsLeft > 1; n++) {
+      let best: { out: OnPitch; inP: DBPlayer; gain: number } | null = null;
+      for (const o of pitch(s)) {
+        if (o.role === "GK" || o.since > 0) continue;
+        const inP = cover(s, o.role);
+        if (!inP || inP.position === "GK") continue;
+        const tired = freshness(fitnessNow(s, o, minute)) / freshness(o.p.fitness);
+        const now = slotRating(o.p, o.role) * tired - (o.booked ? 2.5 : 0);
+        const gain = slotRating(inP, o.role) - now;
+        if (!best || gain > best.gain) best = { out: o, inP, gain };
+      }
+      if (!best || best.gain < -2.5) break;
+      swap(s, best.out, best.inP, minute);
+      changed = true;
+    }
+    return changed;
+  };
+
+  // ─── Fouls, cards, penalties ───────────────────────────────
+  const foul = (s: Side, minute: number): boolean => {
+    const foe = other(s);
+    const men = pitch(s);
+    const o = pick(men, (m) =>
+      (FOULS[m.role] ?? 1) *
+      (1 + clamp((78 - m.p.defending * m.fam) / 90, -0.2, 0.5)) *
+      (m.booked ? 0.55 : 1) *
+      (2 - freshness(fitnessNow(s, m, minute))));
+    if (!o) return false;
+    s.fouls++;
+    let changed = false;
+
+    const box = o.role !== "GK" && rng() < 0.012 * referee.penalties * clamp(foe.rate.xg * 60, 0.5, 1.8);
+    const heat = Math.sqrt(s.power.cardRisk);
+    const red = rng() < 0.0011 * strict * heat;
+    const yellow = !red && rng() < (0.05 + 0.044 * strict) * heat * (o.booked ? 0.55 : 1) * (box ? 1.6 : 1);
+    if (red || yellow) {
+      const off = red || o.booked;
+      const l = s.log.get(o.p.id);
+      s.cards++;
+      if (l) {
+        if (off) l.red = 1;
+        else l.yellow = 1;
+      }
+      rate(s, o.p.id, off ? -1.4 : -0.25);
+      emit({
+        minute, icon: off ? "🟥" : "🟨", type: "card", weight: off ? 2 : 1, side: s.key,
+        cardPlayerId: o.p.id,
+        text: buildCommentary.card(
+          { player: o.p.name, minute, kind: red ? "red" : off ? "second" : "yellow" },
+          rng,
+        ),
+      });
+      if (off) {
+        leave(s, o, minute);
+        changed = true;
+        // Without a keeper the match is over: somebody else makes way.
+        if (o.role === "GK") {
+          const inP = s.bench.find((p) => p.position === "GK" && fresh(s, p));
+          const makesWay = pitch(s).reduce<OnPitch | null>(
+            (a, b) => (!a || (SHOOTS[b.role] ?? 0) > (SHOOTS[a.role] ?? 0) ? b : a), null);
+          if (inP && makesWay && s.subsLeft > 0) {
+            swap(s, makesWay, inP, minute);
+            const moved = s.on[makesWay.slot];
+            s.on[makesWay.slot] = null;
+            if (moved) s.on[o.slot] = { ...moved, slot: o.slot, role: "GK", fam: familiarity(inP, "GK") };
+          }
+        }
+      } else o.booked = true;
+    }
+    if (box) {
+      if (changed) reprice(minute);
+      shoot(foe, minute, "penalty");
+    } else if (rng() < 0.05) shoot(foe, minute, "freekick");
+    return changed;
+  };
+
+  const injury = (s: Side, minute: number): boolean => {
+    const o = pick(pitch(s), (m) =>
+      (m.role === "GK" ? 0.25 : 1) *
+      (1 + Math.max(0, 84 - fitnessNow(s, m, minute)) / 22) *
+      (m.p.age >= 31 ? 1.35 : 1));
+    if (!o) return false;
+    const kind = pick(INJURIES, (i) => i.w) ?? INJURIES[0];
+    const [lo, hi] = kind.days;
+    const days = Math.max(1, Math.round((lo + rng() * (hi - lo)) / (1 + s.physio * 0.25)));
+    const l = s.log.get(o.p.id);
+    if (l) l.injuredDays = days;
+    emit({
+      minute, icon: "🩹", type: "injury", weight: 2, side: s.key, playerId: o.p.id,
+      text: buildCommentary.injury({ player: o.p.name, name: kind.name, days }, rng),
+    });
+    const inP = s.subsLeft > 0 ? cover(s, o.role) : undefined;
+    if (inP) swap(s, o, inP, minute);
+    else leave(s, o, minute);
+    return true;
+  };
+
+  // ─── Ninety minutes ────────────────────────────────────────
+  reprice(0);
+  emit({
+    minute: 0, icon: "🎬", type: "start", weight: 1,
+    text: buildCommentary.kickoff({
+      homeClubName: home.name, awayClubName: away.name,
+      referee: referee.name, strictness: strict, derby,
+      crowd: 50 + (stadiumLevel - 1) * 6 + ((input.homePrestige ?? 50) - 50) * 0.15,
     }),
   });
 
-  const stats: MatchStats = {
-    possessionHome,
-    possessionAway: 100 - possessionHome,
-    shotsHome,
-    shotsAway,
-    shotsOnHome,
-    shotsOnAway,
-    cornersHome,
-    cornersAway,
-    cardsHome: cardRecords.filter((c) => c.side === "home").length,
-    cardsAway: cardRecords.filter((c) => c.side === "away").length,
-    crowdEnergy: Math.round(
-      Math.min(
-        100,
-        50 +
-          (stadiumLevel - 1) * 6 +
-          ((input.homePrestige ?? 50) - 50) * 0.15 +
-          rng() * 25 +
-          (homeScore > awayScore ? 8 : 0) +
-          (sameCityDerby ? 10 : 0),
-      ),
-    ),
-    refereeName: referee.name,
-    refereeStrictness: refStrict,
-    xgHome: Number(homeXG.toFixed(1)),
-    xgAway: Number(awayXG.toFixed(1)),
-  };
+  const play = (from: number, to: number, pace: number, commentAt: number[]) => {
+    for (let minute = from; minute <= to; minute++) {
+      if (minute % 10 === 0) reprice(minute);
+      possessionSum += possession;
+      possessionTicks++;
+      const first = rng() < 0.5 ? home : away;
+      for (const s of [first, other(first)]) {
+        let changed = plannedChanges(s, minute);
+        if (s.looks.includes(minute)) changed = benchChanges(s, minute) || changed;
 
-  // Side updates
-  const homeResult: "W" | "D" | "L" =
-    homeScore > awayScore ? "W" : homeScore < awayScore ? "L" : "D";
-  const awayResult: "W" | "D" | "L" =
-    awayScore > homeScore ? "W" : awayScore < homeScore ? "L" : "D";
-  const homeUpdate: MatchSideUpdate = {
-    clubId: input.homeClubId,
-    goalsFor: homeScore,
-    goalsAgainst: awayScore,
-    result: homeResult,
-    points: homeResult === "W" ? 3 : homeResult === "D" ? 1 : 0,
-  };
-  const awayUpdate: MatchSideUpdate = {
-    clubId: input.awayClubId,
-    goalsFor: awayScore,
-    goalsAgainst: homeScore,
-    result: awayResult,
-    points: awayResult === "W" ? 3 : awayResult === "D" ? 1 : 0,
-  };
+        // Tired legs hurt themselves; how hard you go in decides how often.
+        const men = pitch(s);
+        const legs = men.reduce((sum, o) => sum + Math.max(0, 82 - o.p.fitness), 0) / Math.max(1, men.length);
+        if (rng() < (0.105 / 90) * s.power.injuryRisk * (1 - s.physio * 0.18) * (1 + legs / 18)) {
+          changed = injury(s, minute) || changed;
+        }
+        if (rng() < 0.12 * Math.pow(s.power.cardRisk, 0.6)) changed = foul(s, minute) || changed;
+        if (changed) reprice(minute);
 
-  // ─── Per-player updates ────────────────────────────────────
-  // Every patch is a DELTA applied on top of BASE_RATING, so a substitute who
-  // scores is created at 6.5 + 1.1 rather than at 1.1.
-  const BASE_RATING = 6.5;
-  const playerUpdates: PlayerUpdate[] = [];
-  const upsert = (id: string, patch: Partial<PlayerUpdate>) => {
-    const existing = playerUpdates.find((u) => u.playerId === id);
-    if (existing) {
-      existing.goals += patch.goals ?? 0;
-      existing.assists += patch.assists ?? 0;
-      existing.yellow += patch.yellow ?? 0;
-      existing.red += patch.red ?? 0;
-      existing.rating += patch.rating ?? 0;
-      if (patch.injuredMinutes !== undefined) {
-        existing.injuredMinutes = patch.injuredMinutes;
+        // Teams open up as the match goes on.
+        if (rng() < s.rate.shots * pace * (0.86 + (minute / 90) * 0.28)) shoot(s, minute, rollOrigin(s));
+        if (rng() < 0.012 + s.tactics.width * 0.009) corner(s, minute);
       }
-      if (patch.fitnessDrain !== undefined) {
-        existing.fitnessDrain = patch.fitnessDrain;
+      if (rng() < 0.03) {
+        const s = rng() * 100 < possession ? home : away;
+        const o = pick(pitch(s), (m) => (m.role === "GK" ? 0 : (FOULS[m.role] ?? 1)));
+        if (o) {
+          emit({
+            minute, icon: "⚔", type: "duel", weight: 0, side: s.key, playerId: o.p.id,
+            path: [touch(s, o.p.id, 38 + rng() * 26, 15 + rng() * 70)],
+            text: buildCommentary.duel({ player: o.p.name, clubName: s.name }, rng),
+          });
+          rate(s, o.p.id, 0.1);
+        }
       }
-    } else {
-      playerUpdates.push({
-        playerId: id,
-        rating: BASE_RATING + (patch.rating ?? 0),
-        goals: patch.goals ?? 0,
-        assists: patch.assists ?? 0,
-        yellow: patch.yellow ?? 0,
-        red: patch.red ?? 0,
-        injuredMinutes: patch.injuredMinutes,
-        fitnessDrain: patch.fitnessDrain,
-      });
+      if (commentAt.includes(minute)) {
+        // Said about the match so far, not about the numbers on paper.
+        const gap = home.xg - away.xg + (possession - 50) / 25;
+        emit({
+          minute, icon: "🧠", type: "analysis", weight: 0,
+          text: buildCommentary.analysis(
+            {
+              mood: Math.abs(gap) >= 0.9 ? "dominant" : (home.xg + away.xg) / minute > 0.034 ? "open" : "tight",
+              clubName: gap >= 0 ? home.name : away.name,
+            },
+            rng,
+          ),
+        });
+      }
     }
   };
 
-  // Starters carry the tactical stamina cost; a manager who presses at 4 all
-  // season arrives at the weekend with a tired squad.
-  const BASE_DRAIN = 10;
-  for (const p of homeStarters) {
-    upsert(p.id, {
-      rating: (rng() - 0.5) * 0.6,
-      fitnessDrain: Math.round(BASE_DRAIN + homePower.fatigue),
-    });
-  }
-  for (const p of awayStarters) {
-    upsert(p.id, {
-      rating: (rng() - 0.5) * 0.6,
-      fitnessDrain: Math.round(BASE_DRAIN + awayPower.fatigue),
-    });
+  const board = () => ({
+    homeClubName: home.name, awayClubName: away.name, home: home.goals, away: away.goals,
+  });
+
+  play(1, 45, 1, [18 + Math.floor(rng() * 20)]);
+  emit({ minute: 45, icon: "⏸", type: "half", weight: 1, text: buildCommentary.halfTime(board()) });
+  play(46, 90, 1, [54 + Math.floor(rng() * 20)]);
+
+  let length = 90;
+  let shootout: MatchResult["shootout"];
+  if (input.knockout && home.goals === away.goals) {
+    length = 120;
+    home.subsLeft++;
+    away.subsLeft++;
+    play(91, 120, 0.85, []);
+    if (home.goals === away.goals) shootout = penalties();
   }
 
-  for (const g of goalRecords) {
-    upsert(g.scorer.id, { rating: 1.1, goals: 1 });
-    if (g.assister) upsert(g.assister.id, { rating: 0.55, assists: 1 });
-  }
-  for (const c of cardRecords) {
-    upsert(c.player.id, {
-      rating: c.kind === "red" ? -1.5 : -0.4,
-      yellow: c.kind === "yellow" ? 1 : 0,
-      red: c.kind === "red" ? 1 : 0,
-    });
-  }
-  for (const i of injured) {
-    upsert(i.player.id, { injuredMinutes: i.days * 24 * 60 });
+  function penalties(): { home: number; away: number } {
+    const order = (s: Side) =>
+      pitch(s).filter((o) => o.role !== "GK").sort((a, b) => b.p.shooting - a.p.shooting);
+    const takers = { home: order(home), away: order(away) };
+    const score = { home: 0, away: 0 };
+    const kick = (s: Side, n: number) => {
+      const list = takers[s.key];
+      const taker = list[n % Math.max(1, list.length)];
+      const keeper = pitch(other(s)).find((o) => o.role === "GK");
+      const p = 0.76 + ((taker?.p.shooting ?? 60) - 75) * 0.004 - ((keeper?.p.goalkeeping ?? 40) - 82) * 0.004;
+      if (rng() < clamp(p, 0.45, 0.93)) score[s.key]++;
+    };
+    for (let n = 0; n < 5; n++) {
+      for (const s of [home, away]) {
+        kick(s, n);
+        const left = { home: 5 - n - 1, away: s === home ? 5 - n : 5 - n - 1 };
+        if (score.home > score.away + left.away || score.away > score.home + left.home) return score;
+      }
+    }
+    for (let n = 5; n < 60; n++) {
+      kick(home, n);
+      kick(away, n);
+      if (score.home !== score.away) return score;
+    }
+    score[rng() < 0.5 ? "home" : "away"]++;
+    return score;
   }
 
-  // Keeper rating — hit per goal conceded, but a world-class keeper eats the
-  // blame less than a rookie. A clean sheet is worth a bonus.
-  const gkAdjust = (gk: DBPlayer | undefined, conceded: number) => {
-    if (!gk) return;
-    const gkFactor = Math.max(0.5, 1 - (gk.goalkeeping - 70) * 0.015);
-    upsert(gk.id, {
-      rating: -0.3 * conceded * gkFactor + (conceded === 0 ? 0.5 : 0.15),
-    });
+  emit({ minute: length, icon: "🏁", type: "end", weight: 2, text: buildCommentary.fullTime(board()) });
+
+  // ─── Reckoning ─────────────────────────────────────────────
+  for (const s of [home, away]) {
+    for (const o of pitch(s)) {
+      const l = s.log.get(o.p.id);
+      if (l) l.minutes += length - o.since;
+    }
+  }
+
+  const playerUpdates: PlayerUpdate[] = [];
+  const ratings: NonNullable<MatchStats["ratings"]> = {};
+  let motm: { id: string; r: number } | null = null;
+  for (const s of [home, away]) {
+    const foe = other(s);
+    const foeMen = [...foe.log.values()];
+    const level = foeMen.reduce((sum, l) => sum + l.p.overall, 0) / Math.max(1, foeMen.length);
+    const outcome = Math.sign(s.goals - foe.goals);
+    for (const l of s.log.values()) {
+      const share = clamp(l.minutes / 90, 0.1, 1);
+      const back = l.role === "GK" ? 0.6 : /^(CB|LB|RB)$/.test(l.role) ? 0.45 : l.role === "CDM" ? 0.2 : 0;
+      const quality = clamp((slotRating(l.p, l.role) - level) / 28, -0.5, 0.5);
+      const raw =
+        6.5 +
+        l.rating +
+        (quality + outcome * 0.22 + (rng() + rng() - 1) * 0.55 + (foe.goals === 0 ? back : 0)) * share;
+      const r = Number(clamp(raw, 4, 9.9).toFixed(1));
+      ratings[l.p.id] = { r, m: l.minutes };
+      if (!motm || r + (outcome > 0 ? 0.15 : 0) > motm.r) motm = { id: l.p.id, r: r + (outcome > 0 ? 0.15 : 0) };
+      playerUpdates.push({
+        playerId: l.p.id,
+        rating: r,
+        minutes: l.minutes,
+        goals: l.goals,
+        assists: l.assists,
+        yellow: l.yellow,
+        red: l.red,
+        injuredMinutes: l.injuredDays > 0 ? l.injuredDays * 24 * 60 : undefined,
+        fitnessDrain: Math.round((drainPer90(l.p, s.power.fatigue) * l.minutes) / 90),
+      });
+    }
+  }
+
+  const possessionHome = Math.round(possessionSum / Math.max(1, possessionTicks));
+  const stats: MatchStats = {
+    possessionHome,
+    possessionAway: 100 - possessionHome,
+    shotsHome: home.shots,
+    shotsAway: away.shots,
+    shotsOnHome: home.onTarget,
+    shotsOnAway: away.onTarget,
+    cornersHome: home.corners,
+    cornersAway: away.corners,
+    cardsHome: home.cards,
+    cardsAway: away.cards,
+    foulsHome: home.fouls,
+    foulsAway: away.fouls,
+    crowdEnergy: Math.round(
+      Math.min(
+        100,
+        50 + (stadiumLevel - 1) * 6 + ((input.homePrestige ?? 50) - 50) * 0.15 + rng() * 25 +
+          (home.goals > away.goals ? 8 : 0) + (derby ? 10 : 0),
+      ),
+    ),
+    refereeName: referee.name,
+    refereeStrictness: strict,
+    xgHome: Number(home.xg.toFixed(1)),
+    xgAway: Number(away.xg.toFixed(1)),
+    ratings,
+    motmId: motm?.id,
   };
-  gkAdjust(keeperOf(homeStarters), awayScore);
-  gkAdjust(keeperOf(awayStarters), homeScore);
 
-  for (const u of playerUpdates) {
-    u.rating = Math.max(4.0, Math.min(9.9, Number(u.rating.toFixed(1))));
-  }
+  const update = (s: Side, clubId: string): MatchSideUpdate => {
+    const foe = other(s);
+    const result = s.goals > foe.goals ? "W" : s.goals < foe.goals ? "L" : "D";
+    return {
+      clubId,
+      goalsFor: s.goals,
+      goalsAgainst: foe.goals,
+      result,
+      points: result === "W" ? 3 : result === "D" ? 1 : 0,
+    };
+  };
 
   return {
-    homeScore,
-    awayScore,
+    homeScore: home.goals,
+    awayScore: away.goals,
     events,
     stats,
-    homeUpdate,
-    awayUpdate,
+    homeUpdate: update(home, input.homeClubId),
+    awayUpdate: update(away, input.awayClubId),
     playerUpdates,
+    shootout,
   };
 }
-
-type GoalCtxOrigin = "open" | "counter" | "corner" | "cross" | "solo" | "long";
 
 /** Re-exported so the tactic screen can render the same numbers the engine uses. */
 export type { TeamPower };

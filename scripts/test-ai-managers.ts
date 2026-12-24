@@ -15,8 +15,8 @@ import "./load-env";
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { db } from "../lib/db";
 import { runAiManagers } from "../lib/ai/manager";
-import { parseLineup, resolveLineup } from "../lib/lineup";
-import { parseFormation } from "../lib/engine/formation";
+import { isAvailable, parseLineup, resolveLineup } from "../lib/lineup";
+import { slotFit, slotRating, slotsOf } from "../lib/formations";
 import {
   clubs,
   players,
@@ -90,37 +90,26 @@ async function main() {
     if (saved.xi.length === 11) sheetsOk++;
 
     const resolved = resolveLineup(squad, fresh.formation, saved);
-    const { def, mid, fwd } = parseFormation(fresh.formation);
-    const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
-    for (const p of resolved.starters) counts[p.position]++;
-
-    // The shape a club CAN field is bounded by the specialists it owns. If a
-    // 3-5-2 side only has four midfielders it fields four, and the spare
-    // shirt goes to the best remaining player — who will show up in some
-    // other line. So the invariant is not "counts equal the formation" but:
-    //
-    //   every line is filled as far as the squad allows, and the XI is full.
-    //
-    // Anything stricter fails on a legitimately lopsided squad.
-    const availableByPos = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
-    for (const p of squad) {
-      if (p.status !== "injured" && p.status !== "suspended" && p.suspensionMatchesLeft === 0) {
-        availableByPos[p.position]++;
-      }
-    }
-    const want = { GK: 1, DEF: def, MID: mid, FWD: fwd };
-    const totalAvailable = Object.values(availableByPos).reduce((a, b) => a + b, 0);
-    const linesFilled = (["GK", "DEF", "MID", "FWD"] as const).every(
-      (pos) => counts[pos] >= Math.min(want[pos], availableByPos[pos]),
-    );
-    const xiFull = resolved.starters.length === Math.min(11, totalAvailable);
-    const shapeCorrect = linesFilled && xiFull;
-    if (shapeCorrect) shapeOk++;
-    else {
-      console.error(
-        `    ${club.shortName} ${fresh.formation}: fielded ${JSON.stringify(counts)}, had ${JSON.stringify(availableByPos)}`,
-      );
-    }
+    /*
+      The eleven has to fit the shape it is drawn in. Counting DEF/MID/FWD
+      against "4-4-2" was the old test and it is wrong about football: a
+      winger on the left of a midfield four is at home there. What must hold:
+      every shirt is filled, the keeper is a keeper, nobody stands somewhere
+      foreign to him, and no man on the bench would do a starter's job better.
+    */
+    const shape = slotsOf(fresh.formation);
+    // Only men who were there when the sheet was written: somebody bought by a
+    // later step of the same sweep starts from tomorrow.
+    const spare = squad.filter((p) => isAvailable(p) && saved.bench.includes(p.id) && !resolved.starters.includes(p));
+    const problems = resolved.slots.flatMap((p, i) => {
+      const at = shape[i].r;
+      if (!p) return [`${at} empty`];
+      if (slotFit(p, at) === 0) return [`${p.role} at ${at}`];
+      const better = spare.find((q) => slotRating(q, at) > slotRating(p, at) + 0.01);
+      return better ? [`${better.role} on the bench beats the ${at}`] : [];
+    });
+    if (problems.length === 0) shapeOk++;
+    else console.error(`    ${club.shortName} ${fresh.formation}: ${problems.join(", ")}`);
     // Nobody unavailable may start.
     const illegal = resolved.starters.filter(
       (p) =>
@@ -134,7 +123,7 @@ async function main() {
     }
   }
   ok(sheetsOk === before.length, `${sheetsOk}/${before.length} clubs saved a full XI`);
-  ok(shapeOk === before.length, `${shapeOk}/${before.length} XIs match their formation`);
+  ok(shapeOk === before.length, `${shapeOk}/${before.length} XIs fit the shape they are drawn in`);
 
   // ── Club development ────────────────────────────────────────
   //
@@ -224,10 +213,12 @@ async function main() {
   ok(lowball?.status === "rejected", `lowball bid rejected (got "${lowball?.status}")`);
 
   // A generous bid must be accepted and the player must move + money change hands.
+  // An outfielder from a covered position: the last-keeper rule has its own
+  // check below.
   const [target2] = await db
     .select()
     .from(players)
-    .where(eq(players.clubId, aiClub.id))
+    .where(and(eq(players.clubId, aiClub.id), eq(players.position, "MID")))
     .limit(1);
   const price = Math.round(Number(target2.marketValueCents) * 2);
   // Give the buyer a known, generous balance so the charge is measurable.
@@ -276,6 +267,43 @@ async function main() {
     "buying club was actually charged",
   );
 
+  // ── The last two keepers are not for sale ───────────────────
+  const keepers = await db
+    .select()
+    .from(players)
+    .where(and(eq(players.clubId, aiClub.id), eq(players.position, "GK")));
+  for (const extra of keepers.slice(2)) {
+    await db.update(players).set({ clubId: null }).where(eq(players.id, extra.id));
+  }
+  const keeper = keepers[0];
+  const keeperPrice = Number(keeper.marketValueCents) * 5;
+  await db
+    .update(clubs)
+    .set({ balanceCents: keeperPrice * 3 })
+    .where(eq(clubs.id, humanClub.id));
+  await db.insert(transferOffers).values({
+    leagueId,
+    playerId: keeper.id,
+    fromClubId: humanClub.id,
+    toClubId: aiClub.id,
+    amountCents: keeperPrice,
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
+  await runAiManagers({ leagueId, force: true });
+  const [refused] = await db
+    .select()
+    .from(transferOffers)
+    .where(
+      and(
+        eq(transferOffers.playerId, keeper.id),
+        eq(transferOffers.fromClubId, humanClub.id),
+      ),
+    );
+  ok(
+    refused.status === "rejected" && /yedeksiz/.test(refused.message ?? ""),
+    `a club keeps its last two keepers and says why ("${refused.message}")`,
+  );
+
   // ── AI sends its own offers ─────────────────────────────────
   const outgoing = await db
     .select()
@@ -304,6 +332,19 @@ async function main() {
       .where(eq(players.clubId, club.id));
     if (squad.length < 14) thin++;
   }
+  // Repeated trading days must leave teams, not collections of names.
+  let lopsided = 0;
+  for (const club of before) {
+    const have = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+    for (const p of await db
+      .select({ position: players.position })
+      .from(players)
+      .where(eq(players.clubId, club.id))) {
+      have[p.position]++;
+    }
+    if (have.GK < 2 || have.DEF < 5 || have.MID < 5 || have.FWD < 3) lopsided++;
+  }
+  ok(lopsided === 0, `every AI squad is covered in every position (${lopsided} lopsided)`);
   ok(thin === 0, `no AI club has fewer than 14 players (${thin} thin)`);
 
   const freeAgents = await db

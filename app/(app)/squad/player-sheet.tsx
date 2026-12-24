@@ -53,7 +53,7 @@ export function PlayerSheet({ player: p, club, onClose, onCompare }: { player: P
   return (
     <Dialog
       title={p.n}
-      sub={<>{roleNames(p.role, p.secondaryRoles)}, {p.age} yaş<StatusMark status={p.status} /></>}
+      sub={<>{roleNames(p.role, p.secondaryRoles)}, {p.age} yaş<StatusMark player={p} /></>}
       lead={<Shirt club={club} number={p.num} size={76} keeper={p.pos === "GK"} />}
       onClose={onClose}
     >

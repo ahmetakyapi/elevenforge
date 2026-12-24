@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { formatInZone } from "@/lib/match-time";
 import { clubs, fixtures, players } from "@/lib/schema";
 import type { LeagueContext } from "@/lib/session";
+import { refereeFor, seedFromId, type Referee } from "@/lib/engine/referees";
 import type { MatchEvent, MatchStats } from "@/lib/engine/match";
 
 type CrestInfo = { color: string; color2: string; short: string };
@@ -28,7 +29,41 @@ export type MatchReplayData = {
   /** Olaylarda geçen oyuncuların adları (gol, asist, kart), kimliğe göre. */
   names: Record<string, string>;
   stats: MatchStats;
+  /** Sahaya çıkanlar; kadro kaydı olmayan eski maçlarda null. */
+  lineups: { home: Lineup; away: Lineup } | null;
 } | null;
+
+export type LineupPlayer = {
+  id: string;
+  name: string;
+  /** Oynadığı yer. Eski kayıtlarda kâğıttaki mevkisi. */
+  role: string;
+  num?: number | null;
+  /** Dizilişteki yeri (lib/formations.ts); eski kayıtlarda yok. */
+  x?: number;
+  y?: number;
+};
+export type Lineup = { formation: string | null; starters: LineupPlayer[]; bench: LineupPlayer[] };
+
+/** Kayıtlı kadroyu okur; bozuk ya da eksik kayıt ekranı düşürmez. */
+function parseLineups(json: string | null): { home: Lineup; away: Lineup } | null {
+  if (!json) return null;
+  try {
+    const raw = JSON.parse(json) as Record<string, unknown>;
+    const list = (v: unknown): LineupPlayer[] =>
+      Array.isArray(v)
+        ? v
+            .filter((p) => typeof p?.id === "string" && typeof p.name === "string")
+            .map((p) => ({ id: p.id, name: p.name, role: p.at ?? p.role ?? "", num: p.num, x: p.x, y: p.y }))
+        : [];
+    const text = (v: unknown) => (typeof v === "string" ? v : null);
+    const home = { formation: text(raw.homeFormation), starters: list(raw.home), bench: list(raw.homeBench) };
+    const away = { formation: text(raw.awayFormation), starters: list(raw.away), bench: list(raw.awayBench) };
+    return home.starters.length && away.starters.length ? { home, away } : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function loadLatestMatch(
   ctx: LeagueContext,
@@ -121,7 +156,7 @@ export async function loadLatestMatch(
   const ids = [
     ...new Set(
       events
-        .flatMap((e) => [e.scorerId, e.assisterId, e.cardPlayerId])
+        .flatMap((e) => [e.scorerId, e.assisterId, e.cardPlayerId, e.playerId, e.inId])
         .filter((id): id is string => Boolean(id)),
     ),
   ];
@@ -130,6 +165,12 @@ export async function loadLatestMatch(
         .select({ id: players.id, name: players.name })
         .from(players)
         .where(inArray(players.id, ids))
+    : [];
+
+  const lineups = parseLineups(fixture.lineupsJson);
+  // Kadro kaydı o günkü adı taşır; oyuncu satılsa da silinse de raporda kalır.
+  const onSheet = lineups
+    ? [lineups.home, lineups.away].flatMap((l) => [...l.starters, ...l.bench])
     : [];
 
   return {
@@ -157,8 +198,9 @@ export async function loadLatestMatch(
     playedAt: new Date(fixture.playedAt!),
     playedAtLabel: formatInZone(new Date(fixture.playedAt!), ctx.league.timeZone),
     events,
-    names: Object.fromEntries(named.map((p) => [p.id, p.name])),
+    names: Object.fromEntries([...named, ...onSheet].map((p) => [p.id, p.name])),
     stats,
+    lineups,
   };
 }
 
@@ -182,6 +224,8 @@ export type NextFixturePreview = {
   /** Pre-formatted in the league timezone. */
   scheduledAtLabel: string;
   weekNumber: number;
+  /** Hakem fikstürden belli olur (lib/engine/referees.ts). */
+  referee: Referee;
 } | null;
 
 export async function loadNextFixturePreview(
@@ -233,5 +277,6 @@ export async function loadNextFixturePreview(
       minute: "2-digit",
     }),
     weekNumber: next.weekNumber,
+    referee: refereeFor(next.rngSeed ?? seedFromId(next.id)),
   };
 }

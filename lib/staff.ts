@@ -11,8 +11,8 @@
  * made fresh each year rather than once, forever, in season one.
  *
  * Effects (applied wherever the relevant subsystem reads the staff):
- *   - headCoach: morale +tier on weekly economy, +tier*0.2 mentality nudge
- *   - physio:    injury chance × (1 - tier*0.18), recovery × (1 + tier*0.25)
+ *   - headCoach: training × (1 + tier*0.16), a low mood lifts sooner
+ *   - physio:    injury chance × (1 - tier*0.18), lay-off ÷ (1 + tier*0.25)
  *   - scout:     +tier extra candidates per scout return
  */
 export type StaffRole = "headCoach" | "physio" | "scout";
@@ -34,7 +34,7 @@ export const STAFF: StaffMember[] = [
     name: "Sertaç Tekin",
     tier: 1,
     hireCostCents: 200_000_000,
-    bio: "Genç antrenör — moral + temel taktik desteği.",
+    bio: "Antrenman %16 daha verimli olur, düşen moral daha çabuk toparlanır.",
   },
   {
     id: "hc-silver-aksoy",
@@ -42,7 +42,7 @@ export const STAFF: StaffMember[] = [
     name: "Hasan Aksoy",
     tier: 2,
     hireCostCents: 600_000_000,
-    bio: "Süper Lig deneyimi var, basın aralarında işe yarar.",
+    bio: "Antrenman %32 daha verimli olur, düşen moral çabuk toparlanır.",
   },
   {
     id: "hc-gold-yıldırım",
@@ -50,7 +50,7 @@ export const STAFF: StaffMember[] = [
     name: "Murat Yıldırım",
     tier: 3,
     hireCostCents: 1_500_000_000,
-    bio: "Şampiyonluk getirmiş veteran. Bütçeye ağır ama etkisi büyük.",
+    bio: "Antrenman %48 daha verimli olur, düşen moral bir iki günde toparlanır.",
   },
   // Physio
   {
@@ -59,7 +59,7 @@ export const STAFF: StaffMember[] = [
     name: "Dr. Eda Demir",
     tier: 1,
     hireCostCents: 100_000_000,
-    bio: "Sakatlıkları %18 azaltır, küçük yardım.",
+    bio: "Sakatlıkları %18 azaltır, dönüşleri biraz kısaltır.",
   },
   {
     id: "ph-silver-koç",
@@ -67,7 +67,7 @@ export const STAFF: StaffMember[] = [
     name: "Dr. Mert Koç",
     tier: 2,
     hireCostCents: 300_000_000,
-    bio: "Sakatlık riski %36 ↓, iyileşme %50 ↑.",
+    bio: "Sakatlıkları %36 azaltır, dönüşler üçte bir kısalır.",
   },
   {
     id: "ph-gold-erdem",
@@ -75,7 +75,7 @@ export const STAFF: StaffMember[] = [
     name: "Prof. Tuna Erdem",
     tier: 3,
     hireCostCents: 800_000_000,
-    bio: "Sakatlık %54 ↓, hızlı dönüş garantisi.",
+    bio: "Sakatlıkları %54 azaltır, dönüşler neredeyse yarıya iner.",
   },
   // Scout
   {
@@ -117,6 +117,9 @@ export type ClubStaff = {
   physio: StaffMember | null;
   scout: StaffMember | null;
 };
+
+/** 0 (yok) ile 3 arası. */
+export const physioTier = (staffJson: string | null): number => parseStaffJson(staffJson).physio?.tier ?? 0;
 
 export function parseStaffJson(json: string | null): ClubStaff {
   if (!json) return { headCoach: null, physio: null, scout: null };

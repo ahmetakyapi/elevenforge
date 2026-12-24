@@ -1,44 +1,54 @@
 /**
  * Line-up resolution — the single place that decides who actually starts.
  *
- * Before this existed the engine re-picked the best eleven by `overall` on
- * every match, so the squad screen was decorative: whatever a manager
- * arranged was thrown away at kick-off. The rule now is:
+ * The engine used to re-pick the best eleven by `overall` on every match, so
+ * the squad screen was decorative. The rule now is:
  *
- *   1. Start from the manager's saved XI, in their order.
+ *   1. Start from the manager's saved XI. Order carries meaning: `xi[i]` plays
+ *      in slot `i` of the formation, exactly as the tactic screen draws it.
  *   2. Drop anyone unavailable on the day (injured, banned, sold).
- *   3. Fill the gaps by formation need from the best available bench/squad.
+ *   3. Fill the empty slots with whoever is best IN THAT SLOT, leaning on the
+ *      manager's bench order.
  *
- * Step 3 is what keeps a half-abandoned club playable, and it is also what
- * the AI manager uses to field a sensible team for a club with no human.
+ * Step 3 keeps a half-abandoned club playable, and it is also what the AI
+ * manager uses to field a sensible team for a club with no human.
  */
+import { assignSlots, slotRating, slotsOf } from "@/lib/formations";
 import type { DBPlayer } from "@/lib/schema";
-import { parseFormation } from "@/lib/engine/formation";
 
-export type SavedLineup = { xi: string[]; bench: string[] };
+/** `slotted` marks a sheet whose order is the pitch order (see parseLineup). */
+export type SavedLineup = { xi: string[]; bench: string[]; slotted?: boolean };
 
 export const EMPTY_LINEUP: SavedLineup = { xi: [], bench: [] };
 
-/** Tolerant parse — a malformed column must never break match day. */
+/**
+ * Tolerant parse — a malformed column must never break match day.
+ *
+ * An empty string holds an empty shirt open, so the players after it keep
+ * their slots. Sheets written before `slotted` existed list the eleven by
+ * line (keeper, defenders, …), not by slot: those are re-seated on the pitch
+ * rather than read as "the left-back stands at centre-half".
+ */
 export function parseLineup(raw: string | null | undefined): SavedLineup {
   if (!raw) return EMPTY_LINEUP;
   try {
     const parsed = JSON.parse(raw) as Partial<SavedLineup>;
-    const xi = Array.isArray(parsed?.xi)
-      ? parsed.xi.filter((v): v is string => typeof v === "string")
-      : [];
-    const bench = Array.isArray(parsed?.bench)
-      ? parsed.bench.filter((v): v is string => typeof v === "string")
-      : [];
-    // De-duplicate: the same player must not occupy two shirts.
     const seen = new Set<string>();
-    const uniq = (ids: string[]) =>
-      ids.filter((idValue) => {
-        if (seen.has(idValue)) return false;
-        seen.add(idValue);
-        return true;
-      });
-    return { xi: uniq(xi).slice(0, 11), bench: uniq(bench).slice(0, 12) };
+    const list = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    // De-duplicate: the same player must not occupy two shirts.
+    const xi = list(parsed?.xi).slice(0, 11).map((idValue) => {
+      if (idValue === "" || seen.has(idValue)) return "";
+      seen.add(idValue);
+      return idValue;
+    });
+    const bench = list(parsed?.bench).filter((idValue) => {
+      if (!idValue || seen.has(idValue)) return false;
+      seen.add(idValue);
+      return true;
+    });
+    const slotted = parsed?.slotted === true;
+    return { xi: slotted ? xi : xi.filter(Boolean), bench: bench.slice(0, 12), slotted };
   } catch {
     return EMPTY_LINEUP;
   }
@@ -59,24 +69,9 @@ export function isAvailable(p: DBPlayer, now: Date = new Date()): boolean {
   return true;
 }
 
-/** Rank a player for a given line, using the attributes that line needs. */
-function fitnessForPosition(p: DBPlayer, pos: DBPlayer["position"]): number {
-  const base =
-    pos === "GK"
-      ? p.goalkeeping * 0.8 + p.overall * 0.2
-      : pos === "DEF"
-        ? p.defending * 0.55 + p.physical * 0.2 + p.overall * 0.25
-        : pos === "MID"
-          ? p.passing * 0.5 + p.physical * 0.2 + p.overall * 0.3
-          : p.shooting * 0.55 + p.pace * 0.2 + p.overall * 0.25;
-  // Playing out of position costs a chunk of effectiveness.
-  const penalty = p.position === pos ? 0 : 12;
-  // A tired player is a worse pick than a fresh equivalent.
-  const fatigue = p.fitness < 70 ? (70 - p.fitness) * 0.15 : 0;
-  return base - penalty - fatigue;
-}
-
 export type ResolvedLineup = {
+  /** Aligned with the formation's slots; null when nobody is left to field. */
+  slots: Array<DBPlayer | null>;
   starters: DBPlayer[];
   bench: DBPlayer[];
   /** True when we had to deviate from the manager's sheet. */
@@ -96,87 +91,50 @@ export function resolveLineup(
   saved: SavedLineup,
   now: Date = new Date(),
 ): ResolvedLineup {
+  const shape = slotsOf(formation);
   const available = squad.filter((p) => isAvailable(p, now));
   const byId = new Map(available.map((p) => [p.id, p]));
 
   // 1. The manager's XI, minus anyone who cannot play today.
-  const starters: DBPlayer[] = [];
-  const used = new Set<string>();
-  for (const playerId of saved.xi) {
-    const p = byId.get(playerId);
-    if (!p || used.has(p.id)) continue;
-    starters.push(p);
-    used.add(p.id);
-  }
-  const autoFilled = starters.length < 11;
+  const seats = shape.map((_, i) => byId.get(saved.xi[i] ?? "") ?? null);
+  const slots: Array<DBPlayer | null> =
+    saved.slotted || saved.xi.length === 0
+      ? seats
+      : assignSlots(seats.filter((p) => p !== null), shape, slotRating);
+  const used = new Set(slots.flatMap((p) => (p ? [p.id] : [])));
+  const autoFilled = used.size < 11;
 
-  // 2. Fill by formation need. Work out which lines are short, then take the
-  //    best available player for each missing slot.
-  if (starters.length < 11) {
-    const { def, mid, fwd } = parseFormation(formation);
-    const need: Record<DBPlayer["position"], number> = {
-      GK: 1,
-      DEF: def,
-      MID: mid,
-      FWD: fwd,
-    };
-    for (const p of starters) need[p.position] = Math.max(0, need[p.position] - 1);
-
-    const pool = available
-      .filter((p) => !used.has(p.id))
-      // Prefer players the manager put on the bench, in their order.
-      .sort((a, b) => {
-        const ai = saved.bench.indexOf(a.id);
-        const bi = saved.bench.indexOf(b.id);
-        if (ai !== -1 && bi !== -1) return ai - bi;
-        if (ai !== -1) return -1;
-        if (bi !== -1) return 1;
-        return b.overall - a.overall;
-      });
-
-    for (const pos of ["GK", "DEF", "MID", "FWD"] as const) {
-      while (need[pos] > 0 && starters.length < 11) {
-        const free = pool.filter((p) => !used.has(p.id));
-        if (free.length === 0) break;
-        // Prefer specialists. Ranking the whole pool by a scoring function
-        // meant a strong midfielder could out-score a weaker natural
-        // defender for a defensive slot, so auto-picked sides lined up 3 at
-        // the back in a 4-4-2 while four fit defenders sat on the bench.
-        // Only reach for an out-of-position player once the specialists in
-        // that line are exhausted.
-        const natural = free.filter((p) => p.position === pos);
-        const candidates = natural.length > 0 ? natural : free;
-        const best = candidates.reduce((a, b) =>
-          fitnessForPosition(b, pos) > fitnessForPosition(a, pos) ? b : a,
-        );
-        starters.push(best);
-        used.add(best.id);
-        need[pos]--;
-      }
-    }
-
-    // Still short (a line ran dry) — take the best of whoever is left.
-    for (const p of pool) {
-      if (starters.length >= 11) break;
-      if (used.has(p.id)) continue;
-      starters.push(p);
+  // 2. Fill what is empty, all gaps at once, so a player who can cover two of
+  //    them goes where he is needed more. The manager's bench gets a nudge:
+  //    he picked those men, but not over somebody clearly better.
+  const open = shape.map((slot, i) => ({ slot, i })).filter(({ i }) => !slots[i]);
+  if (open.length > 0) {
+    const benched = new Set(saved.bench);
+    const filled = assignSlots(
+      available.filter((p) => !used.has(p.id)),
+      open.map((o) => o.slot),
+      (p, role) => slotRating(p, role) + (benched.has(p.id) ? 2 : 0),
+    );
+    filled.forEach((p, k) => {
+      if (!p) return;
+      slots[open[k].i] = p;
       used.add(p.id);
-    }
+    });
   }
 
-  const bench = available
+  const order = (p: DBPlayer) => {
+    const i = saved.bench.indexOf(p.id);
+    return i === -1 ? Infinity : i;
+  };
+  const rest = available
     .filter((p) => !used.has(p.id))
-    .sort((a, b) => {
-      const ai = saved.bench.indexOf(a.id);
-      const bi = saved.bench.indexOf(b.id);
-      if (ai !== -1 && bi !== -1) return ai - bi;
-      if (ai !== -1) return -1;
-      if (bi !== -1) return 1;
-      return b.overall - a.overall;
-    })
-    .slice(0, 9);
+    .sort((a, b) => (order(a) === order(b) ? b.overall - a.overall : order(a) - order(b)));
+  const bench = rest.slice(0, 9);
+  // A bench without a keeper leaves a sent-off or injured one irreplaceable.
+  const keeper = rest.find((p) => p.position === "GK");
+  if (keeper && !bench.includes(keeper)) bench[bench.length - 1] = keeper;
 
-  return { starters: starters.slice(0, 11), bench, autoFilled };
+  return { slots, starters: slots.filter((p) => p !== null), bench, autoFilled };
 }
 
 /**
@@ -187,7 +145,8 @@ export function resolveLineup(
 export function autoLineup(squad: DBPlayer[], formation: string): SavedLineup {
   const resolved = resolveLineup(squad, formation, EMPTY_LINEUP);
   return {
-    xi: resolved.starters.map((p) => p.id),
+    xi: resolved.slots.map((p) => p?.id ?? ""),
     bench: resolved.bench.map((p) => p.id),
+    slotted: true,
   };
 }

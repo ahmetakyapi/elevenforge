@@ -23,6 +23,9 @@ const STATUS: Record<string, { text: string; tone: string }> = {
   expired: { text: "Süresi doldu", tone: "even" },
 };
 
+/** "12,5" typed in the form, as euros. */
+const millions = (typed: string) => Math.round(Number(typed.replace(",", ".")) * 1_000_000);
+
 /** "Değerinin %12 üstünde": the figure that decides a yes. */
 function versusValue(amount: number, value: number): { text: string; tone: string } {
   if (value <= 0) return { text: "", tone: "even" };
@@ -33,7 +36,7 @@ function versusValue(amount: number, value: number): { text: string; tone: strin
     : { text: `değerinin %${-pct} altında`, tone: "bad" };
 }
 
-export default function OffersPanel({ offers }: { offers: OfferView[] }) {
+export default function OffersPanel({ offers, windowOpen }: { offers: OfferView[]; windowOpen: boolean }) {
   const [pending, startTransition] = useTransition();
   const [counterFor, setCounterFor] = useState<string | null>(null);
   const [counterValue, setCounterValue] = useState("");
@@ -46,12 +49,13 @@ export default function OffersPanel({ offers }: { offers: OfferView[] }) {
   const outgoing = offers.filter((o) => o.direction === "out" && (o.status === "pending" || o.status === "countered"));
   const settled = offers.filter((o) => !["pending", "countered"].includes(o.status));
 
-  const run = (fn: () => Promise<{ ok: boolean; error?: string }>, done: string) =>
+  type Result = { ok: boolean; error?: string; playerName?: string | null };
+  const run = (fn: () => Promise<Result>, done: string | ((r: Result) => string)) =>
     startTransition(async () => {
       const res = await fn();
       toast(
         res.ok
-          ? { icon: <Check size={18} />, title: done, accent: "var(--emerald)" }
+          ? { icon: <Check size={18} />, title: typeof done === "string" ? done : done(res), accent: "var(--emerald)" }
           : { icon: <AlertTriangle size={18} />, title: "İşlem Başarısız", body: res.error, accent: "var(--danger)" },
       );
       if (res.ok) setCounterFor(null);
@@ -91,29 +95,38 @@ export default function OffersPanel({ offers }: { offers: OfferView[] }) {
                   exit={{ opacity: 0, y: -6 }}
                   transition={{ duration: 0.25, ease: EASE }}
                 >
-                  <Offer o={o} amount={o.amountEur} note={vs.text} tone={vs.tone} line={`${o.otherClubName} istiyor`}>
+                  <Offer
+                    o={o}
+                    amount={o.amountEur}
+                    note={vs.text}
+                    tone={vs.tone}
+                    line={`${o.otherClubName} istiyor`}
+                    message={o.message}
+                  >
                     <button
                       type="button"
-                      disabled={pending}
-                      className={`btn ${o === incoming[0] ? "btn-primary" : ""}`}
+                      disabled={pending || !windowOpen}
+                      className={`btn ${windowOpen && o === incoming[0] ? "btn-primary" : ""}`}
                       onClick={() =>
                         run(() => respondToTransferOffer({ offerId: o.id, action: "accept" }), "Transfer Tamamlandı")
                       }
                     >
-                      Kabul Et
+                      {windowOpen ? "Kabul Et" : "Dönem Kapalı"}
                     </button>
-                    <button
+                    {windowOpen && (<button
                       type="button"
                       disabled={pending}
                       aria-expanded={counterFor === o.id}
                       className="btn"
                       onClick={() => {
                         setCounterFor(counterFor === o.id ? null : o.id);
-                        setCounterValue(String(Math.round((o.playerValueEur * 1.3) / 100_000) / 10));
+                        // Above both his value and what they already put on the table.
+                        const ask = Math.max(o.playerValueEur * 1.3, o.amountEur * 1.1);
+                        setCounterValue(String(Math.ceil(ask / 100_000) / 10).replace(".", ","));
                       }}
                     >
                       Karşı Teklif
-                    </button>
+                    </button>)}
                     <button
                       type="button"
                       disabled={pending}
@@ -134,7 +147,7 @@ export default function OffersPanel({ offers }: { offers: OfferView[] }) {
                               respondToTransferOffer({
                                 offerId: o.id,
                                 action: "counter",
-                                counterEur: Math.round(Number(counterValue) * 1_000_000),
+                                counterEur: millions(counterValue),
                               }),
                             "Karşı Teklif Gönderildi",
                           );
@@ -143,10 +156,7 @@ export default function OffersPanel({ offers }: { offers: OfferView[] }) {
                         <label className={s.money}>
                           €
                           <input
-                            type="number"
                             inputMode="decimal"
-                            min={0.1}
-                            step={0.1}
                             value={counterValue}
                             autoFocus
                             aria-label="Karşı teklif, milyon euro"
@@ -154,7 +164,7 @@ export default function OffersPanel({ offers }: { offers: OfferView[] }) {
                           />
                           M
                         </label>
-                        <button type="submit" disabled={pending || !(Number(counterValue) > 0)} className="btn">
+                        <button type="submit" disabled={pending || !(millions(counterValue) > 0)} className="btn">
                           Gönder
                         </button>
                       </form>
@@ -183,11 +193,16 @@ export default function OffersPanel({ offers }: { offers: OfferView[] }) {
               {o.status === "countered" && o.counterEur !== null && (
                 <button
                   type="button"
-                  disabled={pending}
+                  disabled={pending || !windowOpen}
                   className="btn"
-                  onClick={() => run(() => acceptCounterOffer({ offerId: o.id }), "Karşı Teklif Kabul Edildi")}
+                  onClick={() =>
+                    run(
+                      () => acceptCounterOffer({ offerId: o.id }),
+                      (r) => (r.playerName ? `${r.playerName} Takımında` : "Karşı Teklif Kabul Edildi"),
+                    )
+                  }
                 >
-                  {fmtEUR(o.counterEur)} Öde
+                  {windowOpen ? `${fmtEUR(o.counterEur)} Öde` : "Dönem Kapalı"}
                 </button>
               )}
               <button
@@ -224,10 +239,10 @@ export default function OffersPanel({ offers }: { offers: OfferView[] }) {
               <li key={o.id} className={s.plain}>
                 <CrestMark club={o.otherClubKit} size={26} />
                 <span>{o.playerName}</span>
-                <em>
-                  {STATUS[o.status]?.text ?? o.status}
-                </em>
+                <em>{STATUS[o.status]?.text ?? o.status}</em>
                 <b>{fmtEUR(o.amountEur)}</b>
+                {/* The other club's reason: "no" alone teaches nothing. */}
+                {o.message && o.status !== "accepted" && <small>{o.message}</small>}
               </li>
             ))}
           </ul>

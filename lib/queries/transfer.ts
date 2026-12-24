@@ -1,4 +1,5 @@
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray } from "drizzle-orm";
+import { recentSince } from "@/lib/ai/valuation";
 import { db } from "@/lib/db";
 import { parseStaffJson } from "@/lib/staff";
 import {
@@ -43,6 +44,8 @@ export type TransferListingView = {
   topBidEur: number | null;
   /** The caller's own live bid, so the row can say "you are leading". */
   myBidEur: number | null;
+  /** The ceiling this club set for an automatic purchase, if any. */
+  myAutoBidEur: number | null;
   /**
    * The attributes, so the market row can show what you are buying.
    *
@@ -140,6 +143,11 @@ export type SellRowView = {
   marketValueEur: number;
   isListed: boolean;
   num: number | null;
+  /**
+   * What he cost, when he joined in the last two weeks. Bots pay no more than
+   * this for a fresh signing (lib/ai/valuation.ts), so the seller has to know.
+   */
+  recentCostEur: number | null;
 };
 
 export type TransferPageData = {
@@ -171,6 +179,17 @@ export type TransferPageData = {
   window: TransferWindowState;
 };
 
+/** This club's automatic-purchase ceiling on a listing, in euros. */
+function autoBidOf(raw: string, clubId: string): number | null {
+  try {
+    const bids = JSON.parse(raw) as Array<{ clubId: string; maxCents: number }>;
+    const mine = bids.find((b) => b.clubId === clubId);
+    return mine ? Math.round(mine.maxCents / 100) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadTransferData(
   ctx: LeagueContext,
 ): Promise<TransferPageData> {
@@ -191,19 +210,13 @@ export async function loadTransferData(
       ),
     );
 
-  // Attach seller club name (if any)
-  const sellerClubIds = Array.from(
-    new Set(listingRows.map((r) => r.listing.sellerClubId).filter((x): x is string => !!x)),
-  );
-  const sellerClubs =
-    sellerClubIds.length > 0
-      ? await Promise.all(
-          sellerClubIds.map((id) =>
-            db.select().from(clubs).where(eq(clubs.id, id)).limit(1),
-          ),
-        )
-      : [];
-  const sellerClubMap = new Map(sellerClubs.flat().map((c) => [c.id, c]));
+  // Every club in the league in one read: seller names, the ticker and the
+  // crests all come from it. This page used to ask for them one club at a time.
+  const allClubs = await db
+    .select()
+    .from(clubs)
+    .where(eq(clubs.leagueId, league.id));
+  const clubById = new Map(allClubs.map((c) => [c.id, c]));
 
   // Pull this club's wishlist set so listings render with watching state.
   const wishlistRows = await db
@@ -255,7 +268,7 @@ export async function loadTransferData(
       const priceEur = Math.round(Number(r.listing.priceCents) / 100);
       const trending = hoursOn < 4;
       const sellerClub = r.listing.sellerClubId
-        ? sellerClubMap.get(r.listing.sellerClubId) ?? null
+        ? clubById.get(r.listing.sellerClubId) ?? null
         : null;
       return {
         id: r.listing.id,
@@ -282,6 +295,7 @@ export async function loadTransferData(
         bidCount: bidStats.get(r.listing.id)?.count ?? 0,
         topBidEur: bidStats.get(r.listing.id)?.top ?? null,
         myBidEur: bidStats.get(r.listing.id)?.mine ?? null,
+        myAutoBidEur: autoBidOf(r.listing.autoBidsJson, club.id),
         pace: r.player.pace,
         shooting: r.player.shooting,
         passing: r.player.passing,
@@ -299,32 +313,22 @@ export async function loadTransferData(
     .where(eq(transferHistory.leagueId, league.id))
     .orderBy(desc(transferHistory.completedAt))
     .limit(12);
-  const histPlayerIds = history.map((h) => h.playerId);
-  const histPlayers = histPlayerIds.length
-    ? await Promise.all(
-        histPlayerIds.map((id) =>
-          db.select().from(players).where(eq(players.id, id)).limit(1),
-        ),
-      )
-    : [];
-  const histClubIds = history.map((h) => h.toClubId);
-  const histClubs = histClubIds.length
-    ? await Promise.all(
-        histClubIds.map((id) =>
-          db.select().from(clubs).where(eq(clubs.id, id)).limit(1),
-        ),
-      )
-    : [];
-  const globalTicker: GlobalTransferView[] = history.map((h, i) => {
-    const p = histPlayers[i]?.[0];
-    const c = histClubs[i]?.[0];
-    return {
-      buyer: c?.name ?? "Bot",
-      buyerClubId: c?.id ?? "",
-      player: p?.name ?? "?",
-      priceEur: Math.round(Number(h.priceCents) / 100),
-    };
-  });
+  const histPlayers = new Map(
+    history.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: players.id, name: players.name })
+            .from(players)
+            .where(inArray(players.id, history.map((h) => h.playerId)))
+        ).map((p) => [p.id, p.name]),
+  );
+  const globalTicker: GlobalTransferView[] = history.map((h) => ({
+    buyer: clubById.get(h.toClubId)?.name ?? "Bilinmeyen kulüp",
+    buyerClubId: h.toClubId,
+    player: histPlayers.get(h.playerId) ?? "Bilinmeyen oyuncu",
+    priceEur: Math.round(Number(h.priceCents) / 100),
+  }));
 
   // 3. My listings (club's listed players)
   const myListingRows = await db
@@ -465,6 +469,22 @@ export async function loadTransferData(
     .select()
     .from(players)
     .where(eq(players.clubId, club.id));
+  const recentCost = new Map(
+    (
+      await db
+        .select({
+          playerId: transferHistory.playerId,
+          price: transferHistory.priceCents,
+        })
+        .from(transferHistory)
+        .where(
+          and(
+            eq(transferHistory.toClubId, club.id),
+            gt(transferHistory.completedAt, recentSince(new Date())),
+          ),
+        )
+    ).map((h) => [h.playerId, Math.round(Number(h.price) / 100)]),
+  );
   const userSquad: SellRowView[] = userSquadRows.map((p) => {
     let ratings: number[] = [];
     try {
@@ -483,14 +503,11 @@ export async function loadTransferData(
       marketValueEur: Math.round(Number(p.marketValueCents) / 100),
       isListed: p.status === "listed",
       num: p.jerseyNumber,
+      recentCostEur: recentCost.get(p.id) ?? null,
     };
   });
 
   // 7. Crest lookup for all league clubs
-  const allClubs = await db
-    .select()
-    .from(clubs)
-    .where(eq(clubs.leagueId, league.id));
   const crestLookup: CrestLookup = {};
   for (const c of allClubs) {
     crestLookup[c.id] = {

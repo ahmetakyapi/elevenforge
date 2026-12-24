@@ -28,6 +28,7 @@
  * keep their meaning — this makes the same scale read the squad correctly, it
  * does not inflate it.
  */
+import { freshness } from "@/lib/formations";
 import type { DBPlayer } from "@/lib/schema";
 import type { Tactics } from "@/lib/tactics";
 
@@ -53,7 +54,14 @@ export type PowerPlayer = Pick<
   | "overall"
   | "morale"
   | "fitness"
->;
+> & {
+  /**
+   * How at home he is in the slot he is standing in (lib/formations.ts).
+   * `role` is the SLOT's role, not the one on his papers: a striker at
+   * centre-half is weighed as a centre-half, with a striker's tackling.
+   */
+  familiarity?: number;
+};
 
 /**
  * A role's share of each phase, and how wide it plays.
@@ -66,16 +74,16 @@ type RoleWeight = { a: number; m: number; d: number; wide: number };
 
 const ROLE_WEIGHTS: Record<string, RoleWeight> = {
   GK: { a: 0.0, m: 0.04, d: 0.1, wide: 0 },
-  CB: { a: 0.03, m: 0.1, d: 1.0, wide: 0.1 },
+  CB: { a: 0.03, m: 0.1, d: 0.96, wide: 0.1 },
   LB: { a: 0.2, m: 0.24, d: 0.74, wide: 0.95 },
   RB: { a: 0.2, m: 0.24, d: 0.74, wide: 0.95 },
-  CDM: { a: 0.1, m: 0.85, d: 0.46, wide: 0.15 },
+  CDM: { a: 0.12, m: 0.85, d: 0.6, wide: 0.15 },
   CM: { a: 0.3, m: 1.0, d: 0.26, wide: 0.2 },
-  LM: { a: 0.45, m: 0.7, d: 0.24, wide: 0.9 },
-  RM: { a: 0.45, m: 0.7, d: 0.24, wide: 0.9 },
+  LM: { a: 0.51, m: 0.73, d: 0.21, wide: 0.9 },
+  RM: { a: 0.51, m: 0.73, d: 0.21, wide: 0.9 },
   AM: { a: 0.6, m: 0.78, d: 0.07, wide: 0.15 },
-  LW: { a: 0.82, m: 0.34, d: 0.08, wide: 0.95 },
-  RW: { a: 0.82, m: 0.34, d: 0.08, wide: 0.95 },
+  LW: { a: 0.82, m: 0.33, d: 0.08, wide: 0.95 },
+  RW: { a: 0.82, m: 0.33, d: 0.08, wide: 0.95 },
   CF: { a: 0.92, m: 0.3, d: 0.04, wide: 0.2 },
   ST: { a: 1.0, m: 0.13, d: 0.03, wide: 0.1 },
 };
@@ -147,6 +155,9 @@ export type TeamPower = {
   attackWeight: number;
   midWeight: number;
   defWeight: number;
+  /** The same, on the flanks only: who comes down the wing, who meets him. */
+  wingAttack: number;
+  wingDefence: number;
 };
 
 /**
@@ -178,37 +189,42 @@ export function teamPower(
   let dW = 0, dSum = 0;
   let paceW = 0, paceSum = 0;
   let defPaceW = 0, defPaceSum = 0;
+  let wingA = 0, wingD = 0;
   let moraleSum = 0;
-  let fitSum = 0;
   let gk: PowerPlayer | undefined;
 
   for (const p of starters) {
     const w = weightsFor(p);
-    if (p.position === "GK" && !gk) gk = p;
+    if (p.role === "GK" && !gk) gk = p;
+
+    // Tired legs and unfamiliar ground cost him every phase he takes part in.
+    const form = (p.familiarity ?? 1) * freshness(p.fitness);
 
     const aw = w.a * widthFactor(w);
     aW += aw;
-    aSum += aw * attackQuality(p);
+    aSum += aw * attackQuality(p) * form;
+
+    wingA += aw * w.wide;
+    wingD += w.d * w.wide;
 
     mW += w.m;
-    mSum += w.m * midfieldQuality(p);
+    mSum += w.m * midfieldQuality(p) * form;
 
     dW += w.d;
-    dSum += w.d * defenceQuality(p);
+    dSum += w.d * defenceQuality(p) * form;
 
     // Who runs in behind: attacking weight is exactly the right lens.
     paceW += w.a;
-    paceSum += w.a * p.pace;
+    paceSum += w.a * p.pace * form;
 
     // Who has to turn and chase: the defensive weight, minus the keeper, who
     // is not the one being run past.
-    if (p.position !== "GK") {
+    if (p.role !== "GK") {
       defPaceW += w.d;
-      defPaceSum += w.d * p.pace;
+      defPaceSum += w.d * p.pace * form;
     }
 
     moraleSum += p.morale;
-    fitSum += p.fitness;
   }
 
   const attackCore = aW > 0 ? aSum / aW : EMPTY_LINE;
@@ -218,41 +234,41 @@ export function teamPower(
   const defencePace = defPaceW > 0 ? defPaceSum / defPaceW : 50;
 
   // Playing without a keeper is a disaster, not a league-average performance.
-  const gkPwr = gk ? gk.goalkeeping * 0.75 + gk.overall * 0.25 : EMPTY_LINE;
+  const gkPwr = gk ? (gk.goalkeeping * 0.75 + gk.overall * 0.25) * (gk.familiarity ?? 1) * freshness(gk.fitness) : EMPTY_LINE;
 
   const avgMorale = starters.length === 0 ? 3 : moraleSum / starters.length;
   const moraleBoost = (avgMorale - 3) * 1.5;
 
-  const avgFit = starters.length === 0 ? 90 : fitSum / starters.length;
-  const fitPenalty = avgFit < 75 ? (75 - avgFit) * 0.05 : 0;
-
   // Fielding fewer than eleven is a real handicap — each empty shirt costs
   // the whole side, not just the line it came from.
-  const shortfall = Math.max(0, 11 - starters.length) * 2.5;
+  const shortfall = Math.max(0, 11 - starters.length) * 3.4;
 
   /*
-    ── The dials are worth about three times what they were ───────────────
+    ── Every dial is a trade ──────────────────────────────────────────────
 
-    These were ±1.2, ±0.9, ±0.4. The unit scores they modify sit in the 60-90
-    range and the xG formula divides the attack-minus-defence difference by
-    24, so the entire seven-dial spread moved a match by under a tenth of a
-    goal. Measured: parking the bus versus going all-out changed the home win
-    rate from 43.3% to 48.5% and the goals conceded from 0.90 to 0.82. A
-    manager could set every dial to its worst value and barely notice.
+    Measured against a neutral opponent of the same quality, each dial on its
+    own is worth about the same at 0 as at 4. That is deliberate, and it was
+    not true: all the gains were priced and most of the costs were not, so
+    turning everything to the top took 1.69 points a match against 1.34, for
+    favourites and underdogs alike, and "park the bus" was the worst thing a
+    weak side could do. A set of dials with one right answer is a chore.
 
-    A tactical choice should be worth roughly what a few rating points are
-    worth, so that reading the opponent correctly can beat being slightly
-    better — and getting it wrong can lose you a match you should have won.
-    That is the entire reason the screen exists.
+    What a setting is worth now depends on the match:
+      - mentality and tempo open the game up for BOTH sides. More goals suit
+        the better team; fewer goals suit the weaker one.
+      - pressing wins the midfield and is played through by long balls
+        (`pressExposure`), and it burns the legs that do it.
+      - a high line lives or dies by the pace running at it (`lineExposure`).
+      - aggression buys tackles and pays in cards, free kicks and injuries.
   */
   const mentalityBoost = (tactics.mentality - 2) * 3.4;
   const pressingBoost = (tactics.pressing - 2) * 2.6;
-  const tempoBoost = (tactics.tempo - 2) * 1.4;
+  const tempoBoost = (tactics.tempo - 2) * 1.8;
   // A high line squeezes the pitch: your midfield plays in their half. What
   // it costs is applied by the caller, because the cost depends entirely on
   // how fast the opponent's forwards are.
   const lineBoost = (tactics.defLine - 2) * 3.0;
-  const aggressionBoost = (tactics.aggression - 2) * 2.8;
+  const aggressionBoost = (tactics.aggression - 2) * 1.5;
 
   /*
     THE PASSING DECISION.
@@ -276,31 +292,29 @@ export function teamPower(
     midCore * midShare +
     attackPace * paceShare +
     mentalityBoost +
+    tempoBoost +
     moraleBoost +
     homeBoost * 0.6 -
-    fitPenalty -
     shortfall;
 
   const midfield =
     midCore +
     pressingBoost +
-    tempoBoost +
     lineBoost +
     // Going direct means conceding the midfield; you gave up on winning it.
-    -Math.max(0, directness) * 6.5 +
+    -Math.max(0, directness) * 3 +
     moraleBoost * 0.5 +
     homeBoost * 0.4 -
-    fitPenalty -
     shortfall;
 
   const defense =
     defCore * 0.7 +
     gkPwr * 0.3 +
     aggressionBoost -
-    mentalityBoost * 0.5 +
+    mentalityBoost * 0.95 -
+    tempoBoost +
     moraleBoost * 0.5 +
     homeBoost * 0.4 -
-    fitPenalty -
     shortfall;
 
   const overall = attack * 0.4 + midfield * 0.3 + defense * 0.3;
@@ -324,17 +338,11 @@ export function teamPower(
     attackWeight: aW,
     midWeight: mW,
     defWeight: dW,
+    wingAttack: wingA,
+    wingDefence: wingD,
   };
 }
 
-/**
- * What a high defensive line costs against this particular opponent.
- *
- * Returned in defence points, to be subtracted by the caller. Deep lines
- * return a small negative — sitting back genuinely does protect you against
- * pace, which is why "park the bus against the fast team" has to be a real
- * option for it to be a real decision.
- */
 /**
  * What committing more bodies to a zone than the opponent is worth.
  *
@@ -349,10 +357,40 @@ export function teamPower(
  * enough to use the extra man.
  */
 export function zoneEdge(mine: number, theirs: number, scale = 4.6): number {
-  const diff = mine - theirs;
-  return Math.sign(diff) * Math.sqrt(Math.abs(diff)) * scale;
+  // Straight for small differences, flat for large ones. It was a square root,
+  // whose slope at zero is infinite: a tenth of a midfielder was worth as much
+  // as a third of one, and 4-1-4-1 came out ahead of all five other shapes.
+  return Math.tanh((mine - theirs) / 1.6) * 1.6 * scale;
 }
 
+/**
+ * What pressing costs against this particular opponent, in defence points.
+ *
+ * A press leaves the back line alone with whoever gets the ball over it: next
+ * to nothing against a side that insists on playing short, a great deal
+ * against one that goes long.
+ */
+export function pressExposure(pressing: number, theirPassing: number): number {
+  return (pressing - 2) * Math.max(0.2, 1.7 + (theirPassing - 2) * 1.1);
+}
+
+/**
+ * Space on the wings. A back three has nobody waiting for a winger, and that
+ * is the price of its extra midfielder: without it 3-5-2 won the middle
+ * against every other shape and paid for it nowhere.
+ */
+export function wingEdge(mine: TeamPower, theirs: TeamPower): number {
+  return (mine.wingAttack - theirs.wingDefence) * 0.6;
+}
+
+/**
+ * What a high defensive line costs against this particular opponent.
+ *
+ * Returned in defence points, to be subtracted by the caller. Deep lines
+ * return a small negative — sitting back genuinely does protect you against
+ * pace, which is why "park the bus against the fast team" has to be a real
+ * option for it to be a real decision.
+ */
 export function lineExposure(mine: TeamPower, theirs: TeamPower, defLine: number): number {
   const paceGap = theirs.attackPace - mine.defencePace;
   const lineHeight = defLine - 2; // −2 deep … +2 high
@@ -376,5 +414,5 @@ export function lineExposure(mine: TeamPower, theirs: TeamPower, defLine: number
     const versusPace = Math.min(4, Math.max(0, paceGap) * 0.22) * depth * 0.6;
     return -(flat + versusPace);
   }
-  return lineHeight * Math.max(-3, paceGap) * 0.55;
+  return lineHeight * Math.max(-3, paceGap) * 0.65;
 }

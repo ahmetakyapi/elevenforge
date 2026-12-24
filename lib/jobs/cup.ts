@@ -18,7 +18,10 @@ import {
   applyPlayerUpdates,
   decrementSuspensions,
 } from "@/lib/engine/apply-player-updates";
+import { seedFromId } from "@/lib/engine/referees";
 import { parseLineup } from "@/lib/lineup";
+import { physioTier } from "@/lib/staff";
+import { parseSubPlan } from "@/lib/sub-plan";
 import { creditClub } from "@/lib/money";
 import {
   CUP_RUNNER_UP_PRIZE_CENTS,
@@ -55,7 +58,12 @@ export async function generateCupBracket(
   if (!lg) return { matches: 0 };
 
   // Random pairing for R1, scheduled at the league's matchTime.
-  const shuffled = [...cs].sort(() => Math.random() - 0.5);
+  // A real draw: sorting by a coin flip leaves clubs near where they started.
+  const shuffled = [...cs];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
   const now = new Date();
 
   const rows: Array<typeof cupFixtures.$inferInsert> = [];
@@ -145,7 +153,7 @@ export async function runCupRound(opts: { leagueId: string }): Promise<{
       db.select().from(players).where(eq(players.clubId, home.id)),
       db.select().from(players).where(eq(players.clubId, away.id)),
     ]);
-    const seed = hashSeed(fx.id);
+    const seed = seedFromId(fx.id);
     const result = simulateMatch({
       homeClubId: home.id,
       awayClubId: away.id,
@@ -164,33 +172,28 @@ export async function runCupRound(opts: { leagueId: string }): Promise<{
       awayLineup: parseLineup(away.lineupJson),
       homeStadiumLevel: home.stadiumLevel,
       homePrestige: home.prestige,
+      homeSubPlan: parseSubPlan(home.subPlanJson),
+      awaySubPlan: parseSubPlan(away.subPlanJson),
+      homePhysioTier: physioTier(home.staffJson),
+      awayPhysioTier: physioTier(away.staffJson),
+      // Level after ninety: extra time, then penalties. The tie used to be
+      // settled by whether the seed was even, with a goal added to match.
+      knockout: true,
       seed,
     });
 
-    // Cup ties cannot end in a draw — extra-time/pen-shootout sim. Loosely
-    // model: if drawn, give home 50/50 chance to win.
-    let homeScore = result.homeScore;
-    let awayScore = result.awayScore;
-    let winnerId: string;
-    if (homeScore !== awayScore) {
-      winnerId = homeScore > awayScore ? home.id : away.id;
-    } else {
-      const homeWins = (seed % 2) === 0;
-      winnerId = homeWins ? home.id : away.id;
-      if (homeWins) homeScore += 1;
-      else awayScore += 1;
-    }
+    const { homeScore, awayScore, shootout } = result;
+    const homeWon = shootout ? shootout.home > shootout.away : homeScore > awayScore;
+    const winnerId = homeWon ? home.id : away.id;
 
-    await db
+    // Claimed the same way a league fixture is: a second run of the job finds
+    // the tie finished and leaves the players, the bracket and the prize alone.
+    const claimed = await db
       .update(cupFixtures)
-      .set({
-        status: "finished",
-        homeScore,
-        awayScore,
-        winnerClubId: winnerId,
-        playedAt: now,
-      })
-      .where(eq(cupFixtures.id, fx.id));
+      .set({ status: "finished", homeScore, awayScore, winnerClubId: winnerId, playedAt: now })
+      .where(and(eq(cupFixtures.id, fx.id), eq(cupFixtures.status, "scheduled")))
+      .returning();
+    if (claimed.length === 0) continue;
 
     // A cup tie is a real match: bans are served, new bans are triggered,
     // players get injured and rated. Previously only the raw goal/assist/card
@@ -215,7 +218,9 @@ export async function runCupRound(opts: { leagueId: string }): Promise<{
       leagueId: opts.leagueId,
       clubId: winnerId,
       eventType: "match",
-      text: `${roundLabel[fx.round]}: ${winnerName} ${Math.max(homeScore, awayScore)}-${Math.min(homeScore, awayScore)} ${loserName}`,
+      text: `${roundLabel[fx.round]}: ${winnerName} ${Math.max(homeScore, awayScore)}-${Math.min(homeScore, awayScore)} ${loserName}${
+        shootout ? ` (penaltılar ${Math.max(shootout.home, shootout.away)}-${Math.min(shootout.home, shootout.away)})` : ""
+      }`,
     });
 
     // Advance winner to next round's slot.
@@ -289,13 +294,4 @@ export async function runCupRound(opts: { leagueId: string }): Promise<{
     played++;
   }
   return { played };
-}
-
-function hashSeed(id: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h;
 }

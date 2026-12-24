@@ -360,7 +360,7 @@ function generatePlayer(
   const defending = rollAttr(ovr, offsets.defending, r);
   const physical = rollAttr(ovr, offsets.physical, r);
   const goalkeeping = rollAttr(ovr, offsets.goalkeeping, r);
-  const valueCents = marketValueCents(ovr, pot, age);
+  const valueCents = marketValueCents(ovr, pot, age, pos);
   return {
     leagueId,
     clubId,

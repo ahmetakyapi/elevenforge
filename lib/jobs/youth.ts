@@ -81,7 +81,7 @@ function makeProspect(
   const role = pick(ROLES[position], r);
   const attr = (base: number) =>
     Math.max(25, Math.min(95, base + Math.floor(r() * 16) - 8));
-  const youthValue = marketValueCents(overall, potential, age);
+  const youthValue = marketValueCents(overall, potential, age, position);
 
   return {
     leagueId,

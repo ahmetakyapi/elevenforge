@@ -13,9 +13,17 @@ import { signFreeAgent } from "./actions";
 import s from "../transfer/transfer.module.css";
 
 /** Kulübü olmayan oyuncu, kulüp forması değil antrenman grisi giyer. */
-const NO_CLUB = { color: "#5b6678", color2: "#8b96a8", short: "—" };
+const NO_CLUB = { color: "#5b6678", color2: "#8b96a8", short: "" };
 
-export function FreeAgentsList({ agents, balanceEur }: { agents: FreeAgentView[]; balanceEur: number }) {
+export function FreeAgentsList({
+  agents,
+  balanceEur,
+  windowOpen,
+}: {
+  agents: FreeAgentView[];
+  balanceEur: number;
+  windowOpen: boolean;
+}) {
   const [filter, setFilter] = useState<FreeAgentView["position"] | "ALL">("ALL");
   const [pending, startTransition] = useTransition();
   const [signing, setSigning] = useState<string | null>(null);
@@ -41,7 +49,7 @@ export function FreeAgentsList({ agents, balanceEur }: { agents: FreeAgentView[]
       toast({
         icon: <PenLine size={18} />,
         title: `${name} İmzaladı`,
-        body: "Yeni oyuncun kadroda, sözleşmesi 2 yıllık.",
+        body: "Yeni oyuncun kadronda.",
         accent: "var(--emerald)",
       });
       router.refresh();
@@ -94,8 +102,8 @@ export function FreeAgentsList({ agents, balanceEur }: { agents: FreeAgentView[]
                   <b>{fmtEUR(a.signingFeeEur)}</b>
                   <span className="sr-only">imza parası</span>
                 </div>
-                <button type="button" className="btn" disabled={pending || !affordable} onClick={() => sign(a.id, a.name)}>
-                  {pending && signing === a.id ? "İmzalanıyor…" : affordable ? "İmzala" : "Bütçen Yetmiyor"}
+                <button type="button" className="btn" disabled={pending || !affordable || !windowOpen} onClick={() => sign(a.id, a.name)}>
+                  {pending && signing === a.id ? "İmzalanıyor…" : !windowOpen ? "Dönem Kapalı" : affordable ? "İmzala" : "Bütçen Yetmiyor"}
                 </button>
               </article>
             );

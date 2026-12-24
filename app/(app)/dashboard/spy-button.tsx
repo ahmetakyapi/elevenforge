@@ -4,13 +4,10 @@ import { Eye, TriangleAlert } from "lucide-react";
 import { useState, useTransition } from "react";
 import { useToast } from "@/components/ui/toast";
 import { roleName } from "@/lib/role-names";
+import { TACTIC_DIALS } from "@/lib/tactics";
 import { Dialog } from "./dialog";
 import s from "./spy-button.module.css";
 import { sendSpy, type SpyReport } from "./spy-actions";
-
-const MENTALITY_LABEL = ["Çok Defansif", "Defansif", "Dengeli", "Hücumcu", "Çok Hücumcu"];
-const PRESSING_LABEL = ["Az", "Düşük", "Orta", "Yoğun", "Çok Yoğun"];
-const TEMPO_LABEL = ["Yavaş", "Sakin", "Orta", "Hızlı", "Çok Hızlı"];
 
 /**
  * Inline spy button + modal panel. One click → server-side spy → modal with
@@ -56,9 +53,12 @@ export function SpyButton({ spied }: { spied: boolean }) {
         >
           <dl className={s.dials}>
             <Dial label="Diziliş" value={report.formation} />
-            <Dial label="Mentalite" value={at(MENTALITY_LABEL, report.mentality)} />
-            <Dial label="Baskı" value={at(PRESSING_LABEL, report.pressing)} />
-            <Dial label="Tempo" value={at(TEMPO_LABEL, report.tempo)} />
+            {/* Adımların adı taktik ekranındakiyle aynı: rakibin ayarı kendi
+                ayarınla yan yana okunabilsin. */}
+            {TACTIC_DIALS.map((d) => {
+              const v = report[d.key];
+              return typeof v === "number" ? <Dial key={d.key} label={d.label} value={d.steps[Math.max(0, Math.min(4, v))]} /> : null;
+            })}
           </dl>
           <ul className={s.lineup}>
             {report.lineup.map((p, i) => (
@@ -74,8 +74,6 @@ export function SpyButton({ spied }: { spied: boolean }) {
     </>
   );
 }
-
-const at = (labels: string[], i: number) => labels[Math.max(0, Math.min(labels.length - 1, i))];
 
 function Dial({ label, value }: { label: string; value: string }) {
   return (

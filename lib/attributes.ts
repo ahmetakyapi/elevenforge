@@ -39,6 +39,8 @@ export const ROLE_ATTR_OFFSETS: Record<string, AttrOffsets> = {
   CDM: { pace: -3, shooting: -10, passing: 5, defending: 6, physical: 5, goalkeeping: -40 },
   CM: { pace: 0, shooting: -4, passing: 10, defending: -3, physical: 1, goalkeeping: -40 },
   AM: { pace: 3, shooting: 4, passing: 10, defending: -12, physical: -3, goalkeeping: -40 },
+  LM: { pace: 7, shooting: -1, passing: 6, defending: -7, physical: -1, goalkeeping: -40 },
+  RM: { pace: 7, shooting: -1, passing: 6, defending: -7, physical: -1, goalkeeping: -40 },
   LW: { pace: 11, shooting: 3, passing: 2, defending: -11, physical: -4, goalkeeping: -40 },
   RW: { pace: 11, shooting: 3, passing: 2, defending: -11, physical: -4, goalkeeping: -40 },
   ST: { pace: 6, shooting: 13, passing: -6, defending: -18, physical: 6, goalkeeping: -40 },
@@ -104,32 +106,37 @@ export const ATTR_LABEL: Record<TrainableAttr, string> = {
   goalkeeping: "Kalecilik",
 };
 
-/**
- * The attribute the match engine weights most heavily for this position.
- *
- * Read straight off lib/engine/match.ts: a forward is scored
- * `shooting*0.55 + pace*0.20 + physical*0.10 + overall*0.15`, a midfielder on
- * passing*0.50, a defender on defending*0.50, a keeper on goalkeeping*0.75.
- * Training the primary attribute is therefore worth several times more in a
- * match than the +1 overall it also brings — which is what makes choosing a
- * focus a decision rather than a formality.
- */
-export const PRIMARY_ATTR: Record<string, TrainableAttr> = {
-  GK: "goalkeeping",
-  DEF: "defending",
-  MID: "passing",
-  FWD: "shooting",
+/** Her mevkinin işi hangi niteliklerle yapılır (toplam 1). */
+export const ROLE_NEEDS: Record<string, AttrOffsets> = {
+  GK: { goalkeeping: 0.86, passing: 0.06, physical: 0.08, pace: 0, shooting: 0, defending: 0 },
+  CB: { defending: 0.55, physical: 0.27, pace: 0.12, passing: 0.06, shooting: 0, goalkeeping: 0 },
+  LB: { defending: 0.42, pace: 0.24, passing: 0.18, physical: 0.16, shooting: 0, goalkeeping: 0 },
+  RB: { defending: 0.42, pace: 0.24, passing: 0.18, physical: 0.16, shooting: 0, goalkeeping: 0 },
+  CDM: { defending: 0.36, passing: 0.32, physical: 0.24, pace: 0.08, shooting: 0, goalkeeping: 0 },
+  CM: { passing: 0.5, physical: 0.2, defending: 0.12, pace: 0.1, shooting: 0.08, goalkeeping: 0 },
+  AM: { passing: 0.46, shooting: 0.28, pace: 0.18, physical: 0.08, defending: 0, goalkeeping: 0 },
+  LM: { passing: 0.36, pace: 0.3, shooting: 0.16, physical: 0.1, defending: 0.08, goalkeeping: 0 },
+  RM: { passing: 0.36, pace: 0.3, shooting: 0.16, physical: 0.1, defending: 0.08, goalkeeping: 0 },
+  LW: { pace: 0.34, shooting: 0.34, passing: 0.26, physical: 0.06, defending: 0, goalkeeping: 0 },
+  RW: { pace: 0.34, shooting: 0.34, passing: 0.26, physical: 0.06, defending: 0, goalkeeping: 0 },
+  CF: { shooting: 0.46, passing: 0.24, pace: 0.18, physical: 0.12, defending: 0, goalkeeping: 0 },
+  ST: { shooting: 0.56, pace: 0.2, physical: 0.18, passing: 0.06, defending: 0, goalkeeping: 0 },
 };
+const POSITION_ROLE: Record<string, string> = { GK: "GK", DEF: "CB", MID: "CM", FWD: "ST" };
+const needsOf = (role: string, position: string) => ROLE_NEEDS[role] ?? ROLE_NEEDS[POSITION_ROLE[position] ?? "CM"];
+
+/** Bu mevkinin işini en çok taşıyan nitelik; antrenmanda seçim yoksa bu çalışılır. */
+export function primaryAttr(role: string, position: string): TrainableAttr {
+  const need = needsOf(role, position);
+  return TRAINABLE.reduce((best, a) => (need[a] > need[best] ? a : best));
+}
 
 /**
- * Does working on this attribute raise the player's headline rating?
- *
- * Only the primary one does. Training a secondary attribute still pays off —
- * the engine reads pace and physical for every outfield line — but it does not
- * inflate `overall`, and therefore does not inflate market value or wages.
- * That is the trade the manager is choosing between: a better player in the
- * situations that attribute governs, or a more valuable one.
+ * Bu niteliği geliştirmek genel gücü ne kadar taşır? 1: her gelişim güce
+ * yansır. 0: oyuncu değişir ama gücü ve değeri aynı kalır. Santrfor için şut 1,
+ * hız üçte bir, defans 0.
  */
-export function raisesOverall(position: string, attr: TrainableAttr): boolean {
-  return PRIMARY_ATTR[position] === attr;
+export function overallShare(role: string, position: string, attr: TrainableAttr): number {
+  const need = needsOf(role, position);
+  return need[attr] / need[primaryAttr(role, position)];
 }

@@ -26,7 +26,8 @@ import {
   transferWindow,
   windowClosedError,
 } from "@/lib/transfer-window";
-import { feedEvents, leagues, players, scouts, clubs } from "@/lib/schema";
+import { feedEvents, leagues, players, scouts, clubs, transferHistory } from "@/lib/schema";
+import { freeJerseyNumber } from "@/lib/transfer-move";
 import type { Position } from "@/types";
 
 const CLAIM_WINDOW_MS = 48 * 3600 * 1000;
@@ -96,7 +97,7 @@ function scoutReach(
 /** Turn a real pool entry into a candidate, attributes and price included. */
 function realCandidate(p: ScoutPoolPlayer): ScoutCandidate {
   const attrs = attributesFor(p.overall, p.role);
-  const value = marketValueCents(p.overall, p.potential, p.age);
+  const value = marketValueCents(p.overall, p.potential, p.age, p.position);
   return {
     name: p.name,
     nat: p.nat,
@@ -315,7 +316,7 @@ export async function processScoutReturns(opts: { leagueId?: string } = {}) {
       leagueId: s.leagueId,
       clubId: s.clubId,
       eventType: "scout",
-      text: `Kaşif döndü — ${count} aday (${s.targetNationality} · ${s.targetPosition})`,
+      text: `Kaşif ${count} adayla döndü.`,
     });
     // Best-effort push to club owner
     const { dispatchScoutPush } = await import("@/lib/push-dispatch");
@@ -431,8 +432,18 @@ export async function claimScoutPlayer(
         : attributesFor(c.overall, c.role)),
       secondaryRoles: JSON.stringify(c.secondaryRoles ?? []),
       marketValueCents: c.marketValueCents,
+      jerseyNumber: await freeJerseyNumber(s.clubId),
     })
     .returning();
+  // On the books like every other signing, so his page shows where he came
+  // from and nobody can flip him to a bot for more than he cost this week.
+  await db.insert(transferHistory).values({
+    leagueId: s.leagueId,
+    playerId: p.id,
+    fromClubId: null,
+    toClubId: s.clubId,
+    priceCents: c.marketValueCents,
+  });
 
   await db
     .update(scouts)

@@ -2,6 +2,8 @@ import { requireLeagueContext } from "@/lib/session";
 import { loadSquad } from "@/lib/queries/squad";
 import TacticUi from "./tactic-ui";
 import { parseLineup } from "@/lib/lineup";
+import { assignSlots, FORMATIONS } from "@/lib/formations";
+import { ratingAt } from "./formations";
 import type { TacticPreset } from "./actions";
 import type { Formation } from "@/types";
 import { tacticsFrom } from "@/lib/tactics";
@@ -45,7 +47,14 @@ export default async function TacticPage() {
   // have been sold since it was written).
   const owned = new Set(squad.map((p) => p.id).filter(Boolean) as string[]);
   const saved = parseLineup(ctx.club.lineupJson);
-  const xi = saved.xi.filter((id) => owned.has(id));
+  // Eski kayıtlarda sıra sahadaki yer değildi; o on bir yerlerine dağıtılır.
+  const xi = saved.slotted
+    ? saved.xi.map((id) => (owned.has(id) ? id : ""))
+    : assignSlots(
+        squad.filter((p) => saved.xi.includes(p.id ?? "")),
+        FORMATIONS[formation],
+        ratingAt,
+      ).map((p) => p?.id ?? "");
   const bench = saved.bench.filter((id) => owned.has(id));
 
   return (

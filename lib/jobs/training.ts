@@ -8,6 +8,7 @@
  * per-row decisions (a random training bump) fall back to individual writes,
  * and those are batched by the value being written.
  */
+import type { Position } from "@/types";
 import { and, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { marketValueCents } from "@/lib/economy";
@@ -15,10 +16,11 @@ import { adjustClubBalance } from "@/lib/money";
 import { growthChance, type ProgressionContext } from "@/lib/progression";
 import { clubs, feedEvents, players } from "@/lib/schema";
 import { parseStaffJson } from "@/lib/staff";
+import { recoveredStatus } from "@/lib/engine/apply-player-updates";
 import { claimJob } from "./claim";
 import {
-  PRIMARY_ATTR,
-  raisesOverall,
+  overallShare,
+  primaryAttr,
   TRAINABLE,
   type TrainableAttr,
 } from "@/lib/attributes";
@@ -44,7 +46,7 @@ export async function runDailyTraining(
   // 1. Injury recovery — one statement for every player whose lay-off ended.
   const healedRows = await db
     .update(players)
-    .set({ status: "active", injuryUntil: null })
+    .set({ status: recoveredStatus, injuryUntil: null })
     .where(
       and(
         eq(players.status, "injured"),
@@ -56,11 +58,22 @@ export async function runDailyTraining(
     .returning();
   const healed = healedRows.length;
 
-  // 2. Fitness regen — one statement for everyone below 100.
+  /*
+    2. Fitness regen: one statement for everyone below 100.
+
+    The emptier the tank, the more comes back overnight. A flat +8 against a
+    match that costs nine or ten meant every regular slid to the floor by
+    mid-season whatever the manager did. This way a side settles: neutral
+    tactics hold an ever-present near 90, a full press near 70, and the young
+    recover a little faster than the old.
+  */
   const fitnessRows = await db
     .update(players)
     .set({
-      fitness: sql`LEAST(100, ${players.fitness} + 8)`,
+      fitness: sql`LEAST(100, ${players.fitness} + ROUND(
+        (5 + (100 - ${players.fitness}) * 0.25)
+        * CASE WHEN ${players.age} <= 23 THEN 1.12 WHEN ${players.age} >= 32 THEN 0.88 ELSE 1 END
+      )::int)`,
     })
     .where(
       and(
@@ -70,6 +83,24 @@ export async function runDailyTraining(
     )
     .returning();
   const fitnessBumped = fitnessRows.length;
+
+  // 2b. A low mood mends by itself, sooner under a good head coach. Without
+  //     this a side in a losing run could only sink: morale moved on match
+  //     ratings alone, and low morale lowers the ratings.
+  const coachTierOf = new Map<string, number>();
+  const staffRows = await db
+    .select({ id: clubs.id, staffJson: clubs.staffJson })
+    .from(clubs)
+    .where(opts.leagueId ? eq(clubs.leagueId, opts.leagueId) : undefined);
+  for (const c of staffRows) coachTierOf.set(c.id, parseStaffJson(c.staffJson).headCoach?.tier ?? 0);
+  for (const tier of [0, 1, 2, 3]) {
+    const ids = staffRows.filter((c) => coachTierOf.get(c.id) === tier).map((c) => c.id);
+    if (ids.length === 0) continue;
+    await db
+      .update(players)
+      .set({ morale: sql`${players.morale} + 1` })
+      .where(and(inArray(players.clubId, ids), sql`${players.morale} < 3`, sql`random() < ${0.15 + tier * 0.17}`));
+  }
 
   // 3. Training progression — genuinely per-player because it is a dice roll,
   //    but only the winners are written, and they go out as a single batched
@@ -114,15 +145,11 @@ export async function runDailyTraining(
     }
   }
   /*
-    A won roll now raises the attribute the manager chose, not just `overall`.
-
-    The match engine reads the attributes far more heavily than the headline:
-    a forward is scored `shooting*0.55 + pace*0.20 + physical*0.10 +
-    overall*0.15`. Training shooting is therefore worth several times more in a
-    match than the +1 overall it also brings — and training a SECONDARY
-    attribute is a real alternative rather than a worse version of the same
-    thing, because it improves the player in the situations that attribute
-    governs without inflating his rating, his market value or his wage.
+    A won roll raises the attribute the manager chose, and usually the
+    headline rating with it. How usually is that attribute's share of the
+    player's own job (lib/attributes.ts): shooting always lifts a striker,
+    passing seldom does. So a secondary attribute is a slower route to a
+    higher number and a quicker one to a different player.
 
     `overall` stays stored and authoritative. Deriving it from the attributes
     instead would shift every existing player's rating the moment this shipped,
@@ -140,19 +167,22 @@ export async function runDailyTraining(
   const buckets = new Map<string, Bucket>();
   let promoted = 0;
   /** Winners whose `overall` moved, so their valuation has to move with it. */
-  const repriced: Array<{ id: string; overall: number; potential: number; age: number }> = [];
+  const repriced: Array<{ id: string; overall: number; potential: number; age: number; position: Position }> = [];
 
   for (const p of trainees) {
     const ctx = (p.clubId && ctxByClub.get(p.clubId)) || undefined;
     if (Math.random() >= growthChance(p, ctx)) continue;
 
     // No focus set means the manager never opened the panel; default to the
-    // position's primary attribute so an untouched squad still develops the
+    // role's primary attribute so an untouched squad still develops the
     // way it used to.
-    const focus = (TRAINABLE as readonly string[]).includes(p.trainingFocus ?? "")
+    const primary = primaryAttr(p.role, p.position);
+    const chosen = (TRAINABLE as readonly string[]).includes(p.trainingFocus ?? "")
       ? (p.trainingFocus as TrainableAttr)
-      : (PRIMARY_ATTR[p.position] ?? "physical");
-    const bumpOverall = raisesOverall(p.position, focus);
+      : primary;
+    // An attribute already at 99 cannot be worked on; the day is not wasted.
+    const focus = p[chosen] >= 99 ? primary : chosen;
+    const bumpOverall = Math.random() < overallShare(p.role, p.position, focus);
     const key = `${focus}:${bumpOverall}`;
     const bucket = buckets.get(key) ?? { ids: [], attr: focus, bumpOverall };
     bucket.ids.push(p.id);
@@ -162,6 +192,7 @@ export async function runDailyTraining(
       const overall = p.overall + 1;
       repriced.push({
         id: p.id,
+        position: p.position,
         overall,
         // Keep potential ≥ overall. The UI reads `potential − overall` as
         // remaining growth everywhere; letting it go negative would print
@@ -211,7 +242,7 @@ export async function runDailyTraining(
   if (repriced.length > 0) {
     const cases = repriced.map(
       (r) =>
-        sql`WHEN ${players.id} = ${r.id} THEN ${marketValueCents(r.overall, r.potential, r.age)}::bigint`,
+        sql`WHEN ${players.id} = ${r.id} THEN ${marketValueCents(r.overall, r.potential, r.age, r.position)}::bigint`,
     );
     await db
       .update(players)

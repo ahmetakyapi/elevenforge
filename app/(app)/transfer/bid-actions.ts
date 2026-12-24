@@ -64,7 +64,7 @@ export async function placeBid(input: {
     return { ok: false as const, error: "Bu ilan artık aktif değil." };
   }
   if (listing.bidsCloseAt === null) {
-    return { ok: false as const, error: "Bu ilan sabit fiyatlı — doğrudan al." };
+    return { ok: false as const, error: "Bu ilan sabit fiyatlı. Doğrudan satın alabilirsin." };
   }
   if (listing.bidsCloseAt.getTime() <= Date.now()) {
     return { ok: false as const, error: "Teklif süresi doldu." };
@@ -75,7 +75,7 @@ export async function placeBid(input: {
   if (amountCents < listing.priceCents) {
     return {
       ok: false as const,
-      error: "Teklif, istenen fiyatın altında olamaz.",
+      error: `Açılış fiyatı €${(listing.priceCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M. Altında teklif veremezsin.`,
     };
   }
 
@@ -95,11 +95,31 @@ export async function placeBid(input: {
   if (amountCents > ceiling) {
     return {
       ok: false as const,
-      error: `En fazla piyasa değerinin ${MAX_LISTING_MULTIPLIER}× katı teklif verebilirsin.`,
+      error: `Bu oyuncu için en fazla €${(ceiling / 100 / 1_000_000).toFixed(1).replace(".", ",")}M teklif verebilirsin.`,
     };
   }
   if (ctx.club.balanceCents < amountCents) {
     return { ok: false as const, error: "Bütçen bu teklifi karşılamıyor." };
+  }
+
+  // An auction only means something if a bid beats the last one. Without this
+  // a manager could "raise" to less than he had already offered, or enter
+  // below the leader and wonder why he lost.
+  const live = await db
+    .select({ amount: transferBids.amountCents })
+    .from(transferBids)
+    .where(
+      and(
+        eq(transferBids.listingId, listing.id),
+        eq(transferBids.status, "active"),
+      ),
+    );
+  const top = live.reduce((m, r) => Math.max(m, Number(r.amount)), 0);
+  if (amountCents <= top) {
+    return {
+      ok: false as const,
+      error: `En yüksek teklif €${(top / 100 / 1_000_000).toFixed(1).replace(".", ",")}M. Üstüne çıkmalısın.`,
+    };
   }
 
   // One live bid per club per listing is a partial unique index, so raising is

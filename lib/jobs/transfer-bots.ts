@@ -1,11 +1,11 @@
 /**
- * Bot purchase & listing pulse.
+ * The market's hourly pulse, per league:
+ *  - puts any stale market value back on the current curve,
+ *  - completes auto-buys whose ceiling the falling price has reached,
+ *  - restocks the shelf when it runs low, the best unsold players first.
  *
- * Each hour:
- *  - Up to 3 random active listings are purchased by AI (weighted by value,
- *    young potential, and seller type).
- *  - 0-3 new bot-market listings are added from random unlisted bot-club
- *    players so the market always has fresh stock.
+ * Bots buying players is not here: that is a decision, and it lives in
+ * lib/ai/manager.ts.
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -18,6 +18,13 @@ import {
   leagues,
   transferListings,
 } from "@/lib/schema";
+import {
+  closeDealsForPlayer,
+  freeJerseyNumber,
+  settledStatus,
+} from "@/lib/transfer-move";
+import { releasePlayers } from "./price-decay";
+import { repriceDriftedPlayers } from "./reprice";
 import { transferWindow } from "@/lib/transfer-window";
 import {
   MARKET_TARGET_LISTINGS,
@@ -29,6 +36,9 @@ import {
 } from "@/lib/market-quality";
 import { generatePlayer, inventName } from "@/lib/player-gen";
 import type { Position } from "@/types";
+
+/** From this rating up an unsold player is stock, not a leftover. */
+const RELIST_FROM = 72;
 
 const POSITIONS: Position[] = ["GK", "DEF", "MID", "FWD"];
 
@@ -58,6 +68,7 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
 
   let purchased = 0;
   let created = 0;
+  let repriced = 0;
 
   // Window state per league, in one query. This job never read the leagues
   // table either — it groups clubs by leagueId and works from that — so the
@@ -76,6 +87,9 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
   const leagueRowById = new Map(leagueRows.map((l) => [l.id, l]));
 
   for (const { id: leagueId } of leaguesToRun) {
+    // Prices first, window or not: a squad screen shows them all year.
+    repriced += await repriceDriftedPlayers(leagueId);
+
     // Nothing moves between clubs while the window is shut — not the
     // auto-bid settlement below, not the bot purchases, not the free-agent
     // top-up. A market that keeps trading for bots while refusing every human
@@ -93,8 +107,26 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
         and(
           eq(transferListings.leagueId, leagueId),
           eq(transferListings.status, "active"),
+          // An auction is settled by its bids. Buying it here at the reserve
+          // handed the player to a club that never bid, over the heads of the
+          // ones that did.
+          isNull(transferListings.bidsCloseAt),
         ),
       );
+    const names = new Map(
+      (
+        await db
+          .select({ id: players.id, name: players.name })
+          .from(players)
+          .innerJoin(transferListings, eq(transferListings.playerId, players.id))
+          .where(
+            and(
+              eq(transferListings.leagueId, leagueId),
+              eq(transferListings.status, "active"),
+            ),
+          )
+      ).map((r) => [r.id, r.name]),
+    );
     for (const listing of watching) {
       let bids: Array<{ clubId: string; maxCents: number }> = [];
       try {
@@ -104,12 +136,6 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
         .filter((b) => b.maxCents >= listing.priceCents)
         .sort((a, b) => b.maxCents - a.maxCents);
       if (eligible.length === 0) continue;
-      const winnerBid = eligible[0];
-      const [winner] = await db
-        .select()
-        .from(clubs)
-        .where(eq(clubs.id, winnerBid.clubId));
-      if (!winner) continue;
 
       // Optimistic claim
       const claim = await db
@@ -124,12 +150,26 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
         .returning();
       if (claim.length === 0) continue;
 
-      // Guarded debit is the affordability check; the balance read above may
-      // already be stale by the time we get here.
-      const paid = await debitClub(winner.id, listing.priceCents, undefined, {
-        kind: "transfer_in",
-      });
-      if (!paid) {
+      // Highest ceiling first; a club that can no longer pay gives way to the
+      // next one instead of blocking everybody behind it. The guarded debit is
+      // the affordability check.
+      let winner: { id: string; name: string } | null = null;
+      for (const bid of eligible) {
+        const [club] = await db
+          .select({ id: clubs.id, name: clubs.name })
+          .from(clubs)
+          .where(eq(clubs.id, bid.clubId));
+        if (!club) continue;
+        const paid = await debitClub(club.id, listing.priceCents, undefined, {
+          kind: "transfer_in",
+          note: names.get(listing.playerId),
+        });
+        if (paid) {
+          winner = club;
+          break;
+        }
+      }
+      if (!winner) {
         await db
           .update(transferListings)
           .set({ status: "active" })
@@ -141,7 +181,11 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
       // and void the stale listing.
       const moved = await db
         .update(players)
-        .set({ clubId: winner.id, status: "active" })
+        .set({
+          clubId: winner.id,
+          status: settledStatus(),
+          jerseyNumber: await freeJerseyNumber(winner.id),
+        })
         .where(
           and(
             eq(players.id, listing.playerId),
@@ -154,11 +198,13 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
       if (moved.length === 0) {
         await creditClub(winner.id, listing.priceCents, undefined, {
           kind: "transfer_refund",
+          note: names.get(listing.playerId),
         });
         await db
           .update(transferListings)
           .set({ status: "expired" })
           .where(eq(transferListings.id, listing.id));
+        await releasePlayers([listing.playerId]);
         continue;
       }
 
@@ -172,20 +218,15 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
       if (listing.sellerClubId) {
         await creditClub(listing.sellerClubId, listing.priceCents, undefined, {
           kind: "transfer_out",
+          note: moved[0].name,
         });
       }
-      const playerRow = (
-        await db
-          .select({ name: players.name })
-          .from(players)
-          .where(eq(players.id, listing.playerId))
-          .limit(1)
-      )[0];
+      await closeDealsForPlayer(listing.playerId);
       await db.insert(feedEvents).values({
         leagueId,
         clubId: winner.id,
         eventType: "transfer",
-        text: `${winner.name} otomatik teklifle ${playerRow?.name ?? "?"} aldı (€${(listing.priceCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
+        text: `${winner.name}, ${moved[0].name} transferini bitirdi (€${(listing.priceCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
       });
       purchased++;
     }
@@ -248,12 +289,26 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
         .where(and(eq(players.leagueId, leagueId), isNull(players.clubId)))
     ).filter((p) => !listedIds.has(p.id));
 
-    // Free agents may fill at most half the gap — the rest is invented, so the
+    /*
+      The good ones go back on the shelf before anybody new is invented, with
+      no quota: a star whose listing ran out used to wait in the pool while a
+      fresh stranger took his place, and the league grew by a star a day.
+    */
+    const strongest = freeAgents.filter((p) => p.overall >= RELIST_FROM);
+    let added = 0;
+    for (const p of strongest.sort(() => Math.random() - 0.5).slice(0, toAdd)) {
+      if (await listPlayer(p.id, Number(p.marketValueCents))) {
+        added++;
+        created++;
+      }
+    }
+
+    // The others may fill at most half the gap — the rest is invented, so the
     // market always gets new faces even when the unowned pool is deep. See
     // MAX_FREE_AGENT_SHARE for what went wrong without this.
-    const freeAgentQuota = Math.ceil(toAdd * MAX_FREE_AGENT_SHARE);
-    let added = 0;
-    for (const p of freeAgents.sort(() => Math.random() - 0.5).slice(0, freeAgentQuota)) {
+    const others = freeAgents.filter((p) => p.overall < RELIST_FROM);
+    const freeAgentQuota = Math.ceil((toAdd - added) * MAX_FREE_AGENT_SHARE);
+    for (const p of others.sort(() => Math.random() - 0.5).slice(0, freeAgentQuota)) {
       if (await listPlayer(p.id, Number(p.marketValueCents))) {
         added++;
         created++;
@@ -335,5 +390,5 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
     }
   }
 
-  return { purchased, created };
+  return { purchased, created, repriced };
 }

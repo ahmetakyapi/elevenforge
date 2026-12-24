@@ -1,3 +1,4 @@
+import { refereeFor, seedFromId, type Referee } from "@/lib/engine/referees";
 import { and, desc, eq, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
@@ -43,6 +44,8 @@ export type DashNextFixture = {
   isHome: boolean;
   /** Bu maç için casus ücreti ödendi mi. */
   spied: boolean;
+  /** Hakem fikstürden belli olur (lib/engine/referees.ts). */
+  referee: Referee;
 } | null;
 
 export type StreakInfo = {
@@ -222,6 +225,7 @@ export async function loadDashboardData(
       isDerby: home.city === away.city,
       isHome: nextRow.homeClubId === club.id,
       spied: !!spied,
+      referee: refereeFor(nextRow.rngSeed ?? seedFromId(nextRow.id)),
     };
   }
 

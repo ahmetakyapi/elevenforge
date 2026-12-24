@@ -50,6 +50,7 @@ async function main() {
       overall: players.overall,
       potential: players.potential,
       age: players.age,
+      position: players.position,
       value: players.marketValueCents,
       club: clubs.name,
       league: leagues.name,
@@ -64,7 +65,7 @@ async function main() {
   let biggestRise = { name: "", from: 0, to: 0, delta: 0 };
 
   for (const p of rows) {
-    const value = marketValueCents(p.overall, p.potential, p.age);
+    const value = marketValueCents(p.overall, p.potential, p.age, p.position);
     const wage = 0;
     const oldValue = Number(p.value);
 

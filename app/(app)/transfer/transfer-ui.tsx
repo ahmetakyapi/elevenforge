@@ -74,7 +74,7 @@ export default function TransferUi({
       <div key={tab} id="tr-panel" role="tabpanel" aria-labelledby={`tr-panel-${tab}`} className={s.panel}>
         {tab === "buy" && <MarketTab data={data} onScout={() => setShowScout(true)} />}
         {tab === "sell" && <SellTab squad={data.userSquad} listings={data.myListings} kit={data.userClub} open={w.open} />}
-        {tab === "offers" && <OffersPanel offers={offers} />}
+        {tab === "offers" && <OffersPanel offers={offers} windowOpen={data.window.open} />}
       </div>
 
       {showScout && (

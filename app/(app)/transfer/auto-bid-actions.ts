@@ -94,7 +94,7 @@ export async function placeAutoBid(input: {
   );
   if (!parsed.ok) return parsed;
   if (parsed.data.maxEur <= 0) {
-    return { ok: false as const, error: "Max fiyat 0'dan büyük olmalı." };
+    return { ok: false as const, error: "Üst sınır sıfırdan büyük olmalı." };
   }
 
   const [row] = await db
@@ -108,6 +108,12 @@ export async function placeAutoBid(input: {
   }
   if (row.status !== "active") {
     return { ok: false as const, error: "İlan aktif değil." };
+  }
+  if (row.bidsCloseAt !== null) {
+    return {
+      ok: false as const,
+      error: "Bu oyuncu açık artırmada, fiyatı düşmez. Teklif verebilirsin.",
+    };
   }
   if (row.sellerClubId === ctx.club.id) {
     // Otherwise a seller could auto-buy their own listing and launder money

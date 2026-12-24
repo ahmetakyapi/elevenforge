@@ -186,10 +186,25 @@ function potentialWeight(age: number): number {
   return 0;
 }
 
+/**
+ * What the market pays for the same rating in different positions.
+ *
+ * Without it a goalkeeper cost exactly what a striker of his rating did: an
+ * 85-rated keeper was priced like the league's best forward, although a club
+ * fields one keeper, keeps him for years and rarely sells him. Goals are what
+ * clubs overpay for, so forwards sit a touch above the curve.
+ *
+ * The parameter is optional so a caller that does not know the position still
+ * gets the plain curve; `repriceDriftedPlayers` (lib/jobs/reprice.ts) puts
+ * every stored value on this scale on the next game-loop tick.
+ */
+const POSITION_VALUE = { GK: 0.7, DEF: 0.93, MID: 1, FWD: 1.05 } as const;
+
 export function marketValueCents(
   overall: number,
   potential: number,
   age: number,
+  position?: keyof typeof POSITION_VALUE,
 ): number {
   const headroom = Math.max(0, potential - overall);
   const valueEur = Math.max(
@@ -198,6 +213,7 @@ export function marketValueCents(
       Math.pow(Math.max(0, overall - 58), 3.6) *
         400 *
         ageFactor(age) *
+        (position ? POSITION_VALUE[position] : 1) *
         (1 + headroom * potentialWeight(age)),
     ),
   );
@@ -223,8 +239,36 @@ export function marketValueCents(
 export const MAX_AI_PRICE_MULTIPLIER = 1.15;
 export const MIN_AI_ASKING_MULTIPLIER = 1.35;
 
+/**
+ * The most a bot will ever agree to in a direct negotiation with a HUMAN.
+ *
+ * Higher than MAX_AI_PRICE_MULTIPLIER because the player is not for sale: the
+ * club that wants him has to pay for the disruption. What keeps this from
+ * being a money tap is the recent-signing rule in lib/ai/valuation.ts: for a
+ * player who joined his club days ago, a bot never pays more than that club
+ * paid, so buy-and-flip always loses.
+ */
+export const MAX_AI_DIRECT_MULTIPLIER = 1.45;
+
+/** How long a signing counts as new for the rule above. */
+export const RECENT_SIGNING_DAYS = 14;
+
 /** Signing-on fee for a free agent, as a share of market value. */
 export const FREE_AGENT_FEE_RATE = 0.4;
+
+/** From this rating up, being without a club is no reason to come cheap. */
+const SOUGHT_AFTER = 72;
+
+/**
+ * What an unowned player costs to sign.
+ *
+ * A market listing asks about his full value. When it ran out unsold he fell
+ * into the free-agent pool at 40% of it, so the right way to sign an 87-rated
+ * striker was to wait two days. A player clubs would fight over costs the same
+ * here as he did there; the discount is for the rest.
+ */
+export const freeAgentFeeCents = (valueCents: number, overall: number): number =>
+  Math.round(valueCents * (overall >= SOUGHT_AFTER ? 1 : FREE_AGENT_FEE_RATE));
 
 /** Listing price band, relative to market value. */
 export const MIN_LISTING_MULTIPLIER = 0.5;

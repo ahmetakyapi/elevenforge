@@ -28,6 +28,7 @@
  * it, progress costs four times as much. That keeps `potential` meaningful as
  * a scouting signal without making it a verdict.
  */
+import { overallShare, TRAINABLE, type TrainableAttr } from "@/lib/attributes";
 import type { DBPlayer } from "@/lib/schema";
 
 /** Per-tick base probability of a +1, before any modifier. */
@@ -163,4 +164,61 @@ export function friendlyGrowthChance(
   ctx: ProgressionContext = NEUTRAL_CONTEXT,
 ): number {
   return Math.min(0.85, growthChance(p, ctx) * 1.9);
+}
+
+/** Did he see regular football? The last five ratings are all that is kept. */
+export function playedRecently(lastRatings: string): boolean {
+  try {
+    const list: unknown = JSON.parse(lastRatings);
+    return Array.isArray(list) && list.length >= 5;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What one summer does to a player. `age` is the age he turns.
+ *
+ * Training moves four players a club; without this nobody else ever changed,
+ * and an academy full of 17-year-olds with a ceiling of 88 stayed an academy.
+ * The gap closes by a share, so it is quickest early and never overshoots.
+ */
+export function summerChange(
+  p: Pick<DBPlayer, "age" | "overall" | "potential" | "role" | "position">,
+  regular: boolean,
+  r: () => number = Math.random,
+): { overall: number; attrs: Partial<Record<TrainableAttr, number>> } {
+  const whole = (n: number) => Math.floor(n) + (r() < n - Math.floor(n) ? 1 : 0);
+  const gap = Math.max(0, p.potential - p.overall);
+
+  if (p.age <= 26) {
+    const share = p.age <= 20 ? 0.2 : p.age <= 23 ? 0.15 : 0.08;
+    const up = Math.min(4, whole(gap * share * (regular ? 1.3 : 0.7)));
+    // Everything his job needs comes along; the rest of his game does not.
+    return {
+      overall: up,
+      attrs: Object.fromEntries(
+        TRAINABLE.map((k) => [k, whole(up * Math.min(1, overallShare(p.role, p.position, k) * 1.4))]),
+      ),
+    };
+  }
+  if (p.age < 30) return { overall: 0, attrs: {} };
+
+  // Goalkeepers last longer than anyone who has to run.
+  const years = p.age - (p.position === "GK" ? 4 : 0);
+  const odds = years >= 34 ? 0.8 : years >= 32 ? 0.4 : years >= 30 ? 0.15 : 0;
+  const down = r() < odds ? (years >= 35 && r() < 0.35 ? 2 : 1) : 0;
+  const legs = years >= 34 ? 2.2 : years >= 32 ? 1.4 : years >= 30 ? 0.7 : 0;
+  return {
+    overall: -down,
+    attrs: {
+      pace: -(down + whole(legs)),
+      physical: -(down + whole(legs * 0.6)),
+      shooting: -down,
+      defending: -down,
+      goalkeeping: -down,
+      // The head is the last thing to go.
+      passing: -(down > 1 ? 1 : 0),
+    },
+  };
 }

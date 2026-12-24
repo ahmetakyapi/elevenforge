@@ -35,8 +35,8 @@ const STATUS: Record<NonNullable<Player["status"]>, { label: string; tone?: stri
 };
 
 /** Renk yalnız oynayamayana; antrenman ve satış bilgi, uyarı değil. */
-export function StatusMark({ status }: { status: Player["status"] }) {
+export function StatusMark({ player: { status, outFor } }: { player: Player }) {
   if (!status) return null;
   const { label, tone } = STATUS[status];
-  return <em className={s.status} style={{ color: tone }}>{label}</em>;
+  return <em className={s.status} style={{ color: tone }}>{label}{outFor && `, ${outFor}`}</em>;
 }

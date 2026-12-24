@@ -22,9 +22,17 @@ import { euroAmountSchema, uuidSchema, validate } from "@/lib/validation";
 import type { Position } from "@/types";
 import { cancelBidsForListings } from "@/lib/jobs/bids";
 import {
+  closeDealsForPlayer,
+  freeJerseyNumber,
+  settledStatus,
+} from "@/lib/transfer-move";
+import {
   transferWindow,
   windowClosedError,
 } from "@/lib/transfer-window";
+
+const euroM = (cents: number) =>
+  `€${(cents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M`;
 
 export async function buyListing(listingId: string) {
   const ctx = await requireLeagueContext();
@@ -69,7 +77,7 @@ export async function buyListing(listingId: string) {
   if (row.bidsCloseAt !== null) {
     return {
       ok: false as const,
-      error: "Bu ilan teklif usulü — sabit fiyatla alınamaz, teklif ver.",
+      error: "Bu oyuncu açık artırmada. Satın almak için teklif ver.",
     };
   }
 
@@ -90,28 +98,12 @@ export async function buyListing(listingId: string) {
     return { ok: false as const, error: "Bu oyuncu az önce başkası tarafından alındı." };
   }
 
-  // Assign the lowest free jersey number (1-99) in the buyer's squad so no
-  // collisions after transfer.
-  const buyerSquad = await db
-    .select({ num: players.jerseyNumber })
-    .from(players)
-    .where(eq(players.clubId, ctx.club.id));
-  const taken = new Set(
-    buyerSquad.map((p) => p.num).filter((n): n is number => typeof n === "number"),
-  );
-  let nextJersey: number | null = null;
-  for (let n = 1; n <= 99; n++) {
-    if (!taken.has(n)) {
-      nextJersey = n;
-      break;
-    }
-  }
-
   // Take the money before handing over the player. A guarded debit is the
   // real affordability check — the context snapshot above may be seconds old
   // and two parallel purchases must not both pass it.
   const paid = await debitClub(ctx.club.id, row.priceCents, undefined, {
     kind: "transfer_in",
+    note: player.name,
   });
   if (!paid) {
     await db
@@ -129,8 +121,8 @@ export async function buyListing(listingId: string) {
     .update(players)
     .set({
       clubId: ctx.club.id,
-      status: "active",
-      jerseyNumber: nextJersey ?? player.jerseyNumber,
+      status: settledStatus(),
+      jerseyNumber: await freeJerseyNumber(ctx.club.id),
     })
     .where(
       and(
@@ -144,17 +136,23 @@ export async function buyListing(listingId: string) {
   if (moved.length === 0) {
     await creditClub(ctx.club.id, row.priceCents, undefined, {
       kind: "transfer_refund",
+      note: player.name,
     });
     await db
       .update(transferListings)
       .set({ status: "expired" })
       .where(eq(transferListings.id, row.id));
+    await db
+      .update(players)
+      .set({ status: settledStatus() })
+      .where(and(eq(players.id, player.id), eq(players.status, "listed")));
     return {
       ok: false as const,
       error: "Bu oyuncu artık satıcının kadrosunda değil, ilan iptal edildi.",
     };
   }
 
+  await closeDealsForPlayer(player.id);
   await db.insert(transferHistory).values({
     leagueId: ctx.league.id,
     playerId: player.id,
@@ -165,13 +163,14 @@ export async function buyListing(listingId: string) {
   if (row.sellerClubId) {
     await creditClub(row.sellerClubId, row.priceCents, undefined, {
       kind: "transfer_out",
+      note: player.name,
     });
   }
   await db.insert(feedEvents).values({
     leagueId: ctx.league.id,
     clubId: ctx.club.id,
     eventType: "transfer",
-    text: `${ctx.club.name} ${player.name}'i €${Math.round(row.priceCents / 100 / 1_000_000 * 10) / 10}M karşılığında aldı`,
+    text: `${ctx.club.name}, ${player.name} transferini bitirdi (${euroM(row.priceCents)}).`,
   });
 
   revalidatePath("/transfer");
@@ -247,7 +246,28 @@ export async function listPlayer(input: {
       ),
     );
   if (myActive.length >= 5) {
-    return { ok: false as const, error: "Max 5 ilan sınırı doldu." };
+    return { ok: false as const, error: "Aynı anda en fazla 5 oyuncu satışta olabilir." };
+  }
+
+  // Every listing can sell while you are away, so count them as already gone.
+  const squad = await db
+    .select({ id: players.id, position: players.position, status: players.status })
+    .from(players)
+    .where(eq(players.clubId, ctx.club.id));
+  if (squad.length - myActive.length <= 14) {
+    return {
+      ok: false as const,
+      error: "Kadron 14 oyuncunun altına inemez. Önce takviye yap.",
+    };
+  }
+  if (
+    player.position === "GK" &&
+    squad.filter((p) => p.position === "GK" && p.status !== "listed").length <= 1
+  ) {
+    return {
+      ok: false as const,
+      error: "Bu senin son kalecin. Önce yeni bir kaleci al.",
+    };
   }
 
   // Enforce min/max around market value
@@ -257,7 +277,7 @@ export async function listPlayer(input: {
   if (priceCents < minPrice || priceCents > maxPrice) {
     return {
       ok: false as const,
-      error: `Fiyat €${Math.round(minPrice / 100 / 1_000_000)}M - €${Math.round(maxPrice / 100 / 1_000_000)}M arası olmalı.`,
+      error: `Fiyat ${euroM(minPrice)} ile ${euroM(maxPrice)} arasında olmalı.`,
     };
   }
 
@@ -317,7 +337,7 @@ export async function removeListing(listingId: string) {
   await cancelBidsForListings(withdrawn.map((l) => l.id));
   await db
     .update(players)
-    .set({ status: "active" })
+    .set({ status: settledStatus() })
     .where(
       and(
         eq(players.id, row.playerId),

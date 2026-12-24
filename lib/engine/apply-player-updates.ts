@@ -11,34 +11,49 @@
  * cup match and the league path would never notice the boundary had been
  * crossed.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { players } from "@/lib/schema";
+import { players, transferListings } from "@/lib/schema";
 import type { PlayerUpdate } from "./match";
 
 type Executor = Pick<typeof db, "select" | "update">;
 
-/** Count a match as served for anyone currently banned at these clubs. */
+/**
+ * What a player goes back to when his ban or injury ends.
+ *
+ * Not simply "active": he may still owe matches, or be on the transfer list.
+ * An injury used to overwrite the ban's status, and recovering from it made
+ * him "active" with matches still to serve, which nothing ever counted down:
+ * he sat out for the rest of the season. A listed player came back unlisted
+ * while his listing stayed open, and could be put up for sale twice.
+ */
+const listedOrActive = sql`CASE WHEN EXISTS (
+  SELECT 1 FROM ${transferListings}
+  WHERE ${transferListings.playerId} = ${players.id} AND ${transferListings.status} = 'active'
+) THEN 'listed' ELSE 'active' END`;
+
+export const recoveredStatus = sql`(CASE
+  WHEN ${players.suspensionMatchesLeft} > 0 THEN 'suspended'
+  ELSE ${listedOrActive} END)::player_status`;
+
+/**
+ * Count a match as served for anyone currently banned at these clubs, the
+ * injured included: a ban runs whether or not he could have played.
+ */
 export async function decrementSuspensions(
   clubIds: string[],
   exec: Executor = db,
 ): Promise<void> {
-  const suspended = await exec
-    .select()
-    .from(players)
-    .where(
-      and(inArray(players.clubId, clubIds), eq(players.status, "suspended")),
-    );
-  for (const sp of suspended) {
-    const left = Math.max(0, sp.suspensionMatchesLeft - 1);
-    await exec
-      .update(players)
-      .set({
-        suspensionMatchesLeft: left,
-        status: left === 0 ? "active" : "suspended",
-      })
-      .where(eq(players.id, sp.id));
-  }
+  await exec
+    .update(players)
+    .set({
+      suspensionMatchesLeft: sql`${players.suspensionMatchesLeft} - 1`,
+      status: sql`(CASE
+        WHEN ${players.status} = 'injured' THEN 'injured'
+        WHEN ${players.suspensionMatchesLeft} > 1 THEN 'suspended'
+        ELSE ${listedOrActive} END)::player_status`,
+    })
+    .where(and(inArray(players.clubId, clubIds), gt(players.suspensionMatchesLeft, 0)));
 }
 
 export async function applyPlayerUpdates(
@@ -89,14 +104,15 @@ export async function applyPlayerUpdates(
         Math.min(
           5,
           row.morale +
-            (u.rating >= 8 ? 1 : u.rating >= 7 ? 0 : u.rating < 6 ? -1 : 0),
+            // A good day lifts anyone; a decent one is enough for a low mood.
+            (u.rating >= 7.6 || (row.morale < 3 && u.rating >= 6.8) ? 1 : u.rating < 5.7 ? -1 : 0),
         ),
       ),
       // The drain is set by the engine from the side's tactics — pressing at
       // 4 with a high tempo costs real fitness, which is what stops those
       // dials from being free. Falls back to the old flat cost for any
       // update produced before the engine started reporting it.
-      fitness: Math.max(50, row.fitness - (u.fitnessDrain ?? 10)),
+      fitness: Math.max(35, row.fitness - (u.fitnessDrain ?? 10)),
     };
 
     // A red card and an injury are not mutually exclusive: a player sent off

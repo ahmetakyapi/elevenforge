@@ -21,6 +21,9 @@ import s from "./match.module.css";
 
 /** Bir olayda ne kadar beklenir, ağırlığına göre. */
 export const HOLD_MS: Record<number, number> = { 0: 900, 1: 1250, 2: 1750, 3: 2800 };
+
+/** Topun sahada dolaştığı süre: her pas bir adım, sonuncusu şut. */
+export const moveMs = (e: MatchEvent | undefined) => (e?.end && e.path ? 420 + e.path.length * 480 : 0);
 const SPEEDS = [1, 2, 4] as const;
 type Speed = (typeof SPEEDS)[number];
 
@@ -37,7 +40,10 @@ export function useReplay(events: MatchEvent[]) {
 
   const started = begun || reduced;
   const shown = reduced ? total : Math.min(count, total);
-  const done = started && shown >= total;
+  /* Olay iki parçadır: önce top sahada yol alır, sonra ne olduğu yazılır.
+     Skor ve anlatım ikinci parçada gelir; yoksa yazı golü toptan önce söyler. */
+  const [landed, setLanded] = useState(true);
+  const done = started && shown >= total && landed;
   const playing = running && !done;
 
   useEffect(() => {
@@ -45,13 +51,20 @@ export function useReplay(events: MatchEvent[]) {
     // Bekleme, EKRANDAKİ olayın ağırlığıdır: gol kutlaması bitmeden saat
     // ilerlemez. (Sıradaki olaya bakıyordu; golden önce uzun, gol anında kısa
     // bekliyordu.)
-    const hold = (HOLD_MS[events[shown - 1]?.weight ?? 0] ?? 1000) / speed;
-    const t = setTimeout(() => setCount((n) => Math.min(total, n + 1)), hold);
+    const current = events[shown - 1];
+    const hold = landed ? (HOLD_MS[current?.weight ?? 0] ?? 1000) : moveMs(current);
+    const t = setTimeout(() => {
+      if (!landed) return setLanded(true);
+      setLanded(!moveMs(events[shown]));
+      setCount((n) => Math.min(total, n + 1));
+    }, hold / speed);
     return () => clearTimeout(t);
-  }, [playing, shown, speed, events, total]);
+  }, [playing, shown, landed, speed, events, total]);
 
-  const visible = useMemo(() => events.slice(0, shown), [events, shown]);
+  const visible = useMemo(() => events.slice(0, landed || reduced ? shown : shown - 1), [events, shown, landed, reduced]);
   const latest = visible[visible.length - 1];
+  /** Sahada şu an oynanan olay; henüz yazılmamış olabilir. */
+  const current = events[shown - 1];
 
   return {
     reduced,
@@ -61,20 +74,26 @@ export function useReplay(events: MatchEvent[]) {
     speed,
     visible,
     latest,
-    clock: latest?.minute ?? 0,
+    current,
+    clock: current?.minute ?? 0,
     scoreHome: lastScore(visible, "scoreHome"),
     scoreAway: lastScore(visible, "scoreAway"),
     start: () => {
       setBegun(true);
       setCount(1);
+      setLanded(true);
       setRunning(true);
     },
     toggle: () => setRunning((v) => !v),
     faster: () => setSpeed((v) => SPEEDS[(SPEEDS.indexOf(v) + 1) % SPEEDS.length]),
-    next: () => setCount((n) => Math.min(total, n + 1)),
+    next: () => {
+      setLanded(!moveMs(events[shown]));
+      setCount((n) => Math.min(total, n + 1));
+    },
     finish: () => {
       setBegun(true);
       setRunning(false);
+      setLanded(true);
       setCount(total);
     },
   };
@@ -115,21 +134,22 @@ export function Transport({ replay }: { replay: Replay }) {
 
 /**
  * Maçın nabzı: 90 dakikalık çizgi. Ev sahibinin anları yukarı, deplasmanınki
- * aşağı uzar; boy, olayın kayıtlı ağırlığıdır. Konum bilgisi kaydedilmediği
- * için şut haritası YOK, uydurulmaz.
+ * aşağı uzar; boy, olayın kayıtlı ağırlığıdır.
  */
 export function Pulse({
   visible,
   clock,
+  length = 90,
 }: {
   visible: MatchEvent[];
   clock: number;
+  length?: number;
 }) {
-  const at = (m: number) => `${(Math.min(m, 90) / 90) * 100}%`;
+  const at = (m: number) => `${(Math.min(m, length) / length) * 100}%`;
   return (
     <div className={s.pulse} role="img" aria-label={`Maçın nabzı, ${clock}. dakika`}>
       <div className={s.pulseTrack}>
-        <span className={s.pulseDone} style={{ transform: `scaleX(${Math.min(clock, 90) / 90})` }} />
+        <span className={s.pulseDone} style={{ transform: `scaleX(${Math.min(clock, length) / length})` }} />
         {visible.map((e, i) =>
           e.side ? (
             <span
@@ -156,11 +176,15 @@ const LABEL: Record<MatchEvent["type"], string> = {
   duel: "İkili Mücadele",
   card: "Sarı Kart",
   sub: "Değişiklik",
+  var: "Gol İptal",
   injury: "Sakatlık",
   analysis: "Yorum",
   half: "Devre Arası",
   end: "Maç Sonu",
 };
+
+/** Eski maçların kaydındaki uzun tireler; yeni anlatımda yok. */
+export const tidy = (text: string) => text.replace(/(\d)\s*—\s*(\d)/g, "$1-$2").replace(/\s+—\s+/g, ", ");
 
 /** En yeni olay üstte: canlı anlatımda göz hep aynı yere bakar. */
 export function Feed({ visible, live }: { visible: MatchEvent[]; live: boolean }) {
@@ -173,7 +197,7 @@ export function Feed({ visible, live }: { visible: MatchEvent[]; live: boolean }
           <EventIcon e={e} size={18} />
           <p>
             <b>{isRedCard(e) ? "Kırmızı Kart" : LABEL[e.type]}</b>
-            {e.text.replace(/(\d)\s*—\s*(\d)/g, "$1-$2").replace(/\s+—\s+/g, ", ")}
+            {tidy(e.text)}
           </p>
         </li>
       ))}

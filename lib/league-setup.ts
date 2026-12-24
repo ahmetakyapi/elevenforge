@@ -123,7 +123,7 @@ export function packPlayerRows(
       // €1M price — silently, because a constant is a perfectly valid number.
       // Falling back to the curve costs accuracy, not the entire economy.
       marketValueCents:
-        p.val != null ? p.val * 100 : marketValueCents(p.ovr, p.pot, p.age),
+        marketValueCents(p.ovr, p.pot, p.age, p.pos),
       status:
         p.status && p.status !== "listed"
           ? (p.status as "active" | "injured" | "suspended" | "training")

@@ -12,6 +12,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { players, transferListings } from "@/lib/schema";
+import { settledStatus } from "@/lib/transfer-move";
 
 /**
  * Return listed players to active status.
@@ -23,7 +24,7 @@ export async function releasePlayers(playerIds: string[]): Promise<void> {
   if (playerIds.length === 0) return;
   await db
     .update(players)
-    .set({ status: "active" })
+    .set({ status: settledStatus() })
     .where(
       and(inArray(players.id, playerIds), eq(players.status, "listed")),
     );

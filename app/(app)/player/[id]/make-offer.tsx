@@ -4,9 +4,15 @@ import { useState, useTransition } from "react";
 import { Check, CircleAlert } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { sendTransferOffer } from "@/app/(app)/transfer/offer-actions";
+import { MIN_AI_ASKING_MULTIPLIER, MIN_LISTING_MULTIPLIER } from "@/lib/economy";
 import s from "./player.module.css";
 
 const M = 1_000_000;
+/** Milyon euro, yukarı yuvarlanır: 10'un altında ondalık kalır. */
+const inMillions = (eur: number) => {
+  const step = eur < 10 * M ? 10 : 1;
+  return String(Math.ceil((eur / M) * step) / step).replace(".", ",");
+};
 
 /**
  * Listede olmayan oyuncuya teklif. Bu akış yokken bir oyuncuyu almanın tek
@@ -21,10 +27,11 @@ export default function MakeOffer({
   playerName: string;
   marketValueEur: number;
 }) {
-  const min = Math.max(1, Math.round((marketValueEur * 0.5) / M));
-  const suggested = Math.max(1, Math.round((marketValueEur * 1.2) / M));
+  const min = inMillions(marketValueEur * MIN_LISTING_MULTIPLIER);
+  // Botun kabul ettiği en düşük bedelin hemen üstü (lib/economy.ts).
+  const suggested = inMillions(marketValueEur * (MIN_AI_ASKING_MULTIPLIER + 0.05));
   const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState(String(suggested));
+  const [amount, setAmount] = useState(suggested);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const toast = useToast();

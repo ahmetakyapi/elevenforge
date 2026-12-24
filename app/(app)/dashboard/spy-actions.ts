@@ -1,8 +1,9 @@
 "use server";
 
-import { and, desc, eq, gt, or } from "drizzle-orm";
+import { and, eq, gt, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireLeagueContext } from "@/lib/session";
+import { slotsOf } from "@/lib/formations";
 import { parseLineup, resolveLineup } from "@/lib/lineup";
 import { creditClub, debitClub } from "@/lib/money";
 import { db } from "@/lib/db";
@@ -21,6 +22,11 @@ export type SpyReport = {
   mentality: number;
   pressing: number;
   tempo: number;
+  /** Eski raporlarda bu dördü yok. */
+  defLine?: number;
+  passingStyle?: number;
+  width?: number;
+  aggression?: number;
   lineup: Array<{ name: string; role: string; ovr: number; pos: string }>;
   cached: boolean; // true if reused without re-charging
   targetName: string;
@@ -110,9 +116,10 @@ export async function sendSpy(): Promise<
     target.formation,
     parseLineup(target.lineupJson),
   );
-  const lineup = resolved.starters.map((p) => ({
+  const shape = slotsOf(target.formation);
+  const lineup = resolved.slots.flatMap((p, i) => (p ? [{ p, role: shape[i].r }] : [])).map(({ p, role }) => ({
     name: p.name,
-    role: p.role,
+    role,
     ovr: p.overall,
     pos: p.position,
   }));
@@ -122,6 +129,10 @@ export async function sendSpy(): Promise<
     mentality: target.mentality,
     pressing: target.pressing,
     tempo: target.tempo,
+    defLine: target.defLine,
+    passingStyle: target.passingStyle,
+    width: target.width,
+    aggression: target.aggression,
     lineup,
   };
 
@@ -158,7 +169,7 @@ export async function sendSpy(): Promise<
     leagueId: ctx.league.id,
     clubId: ctx.club.id,
     eventType: "scout",
-    text: `${ctx.club.name} ${target.name} kampına casus yolladı — taktik raporu hazır.`,
+    text: `${ctx.club.name} ${target.name} kampına casus yolladı, taktik raporu hazır.`,
   });
 
   revalidatePath("/dashboard");
@@ -167,6 +178,3 @@ export async function sendSpy(): Promise<
     report: { ...payload, cached: false, targetName: target.name },
   };
 }
-
-// Avoid unused-import warning
-void desc;

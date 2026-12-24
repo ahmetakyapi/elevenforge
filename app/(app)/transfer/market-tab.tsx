@@ -11,7 +11,7 @@ import type { Position } from "@/types";
 import type { CrestLookup, TransferListingView, TransferPageData } from "@/lib/queries/transfer";
 import { Dialog } from "../dashboard/dialog";
 import { buyListing } from "./actions";
-import { placeBid } from "./bid-actions";
+import { placeBid, withdrawBid } from "./bid-actions";
 import { nationName, roleName } from "./labels";
 import { ListingExtraActions } from "./listing-extra-actions";
 import { RangeField } from "./range";
@@ -31,7 +31,7 @@ const SORTS: Array<[SortKey, string]> = [
 ];
 
 /** A listing nobody owns wears training grey, not some club's colours. */
-const NO_CLUB = { color: "#5b6678", color2: "#8b96a8", short: "—" };
+const NO_CLUB = { color: "#5b6678", color2: "#8b96a8", short: "" };
 
 const ATTRS: Array<[AttrKey, string]> = [
   ["pace", "Hız"],
@@ -284,7 +284,12 @@ function MarketRow({
   const leading = isAuction && l.myBidEur !== null && l.myBidEur === l.topBidEur;
   // Open at the asking price, raise over the leader. The server re-checks the
   // band and the deadline; this only picks a sensible one-tap default.
-  const nextBid = l.topBidEur === null ? l.priceEur : Math.round(l.topBidEur * 1.05);
+  // Bids are typed in tenths of a million, so the default is rounded up to one.
+  const nextBid =
+    Math.ceil((l.topBidEur === null ? l.priceEur : l.topBidEur * 1.05) / 100_000) * 100_000;
+  const [bidM, setBidM] = useState("");
+  const [bidError, setBidError] = useState<string>();
+  const bidEur = Math.round(Number(bidM.replace(",", ".")) * 1_000_000);
   const cost = isAuction ? nextBid : l.priceEur;
   const canAfford = balanceEur >= cost;
 
@@ -313,22 +318,34 @@ function MarketRow({
     return secs <= 0 ? "Kapanıyor" : `${durationTr(secs)} kaldı`;
   })();
 
-  const act = () =>
+  const bid = () =>
     startTransition(async () => {
-      if (isAuction) {
-        const res = await placeBid({ listingId: l.id, amountEur: nextBid });
-        toast(
-          res.ok
-            ? {
-                icon: <Gavel size={18} />,
-                title: res.raised ? "Teklifin Yükseltildi" : "Teklifin Kaydedildi",
-                body: `${l.name}, ${fmtEUR(nextBid)}`,
-                accent: "var(--gold)",
-              }
-            : { icon: <AlertTriangle size={18} />, title: "Teklif Verilemedi", body: res.error, accent: "var(--danger)" },
-        );
+      const res = await placeBid({ listingId: l.id, amountEur: bidEur });
+      // The reason stays next to the number it is about.
+      if (!res.ok) {
+        setBidError(res.error);
         return;
       }
+      setAsking(false);
+      toast({
+        icon: <Gavel size={18} />,
+        title: res.raised ? "Teklifin Yükseltildi" : "Teklifin Kaydedildi",
+        body: `${l.name}, ${fmtEUR(bidEur)}`,
+        accent: "var(--gold)",
+      });
+    });
+  const pullBid = () =>
+    startTransition(async () => {
+      const res = await withdrawBid(l.id);
+      toast(
+        res.ok
+          ? { icon: <Check size={18} />, title: "Teklifin Geri Çekildi", body: l.name, accent: "var(--muted)" }
+          : { icon: <AlertTriangle size={18} />, title: "Geri Çekilemedi", body: res.error, accent: "var(--danger)" },
+      );
+    });
+
+  const buy = () =>
+    startTransition(async () => {
       const res = await buyListing(l.id);
       toast(
         res.ok
@@ -349,29 +366,66 @@ function MarketRow({
     <article className={s.item} data-open={open || undefined}>
       {asking && (
         <Dialog
-          title={isAuction ? `${l.name} İçin ${fmtEUR(cost)}` : `${l.name}, ${fmtEUR(cost)}`}
+          title={isAuction ? `${l.name} İçin Teklifin` : `${l.name}, ${fmtEUR(cost)}`}
           sub={
             isAuction
-              ? "Açık artırmayı kazanırsan bu tutarı ödersin."
+              ? `${l.topBidEur === null ? `Açılış fiyatı ${fmtEUR(l.priceEur)}` : `${leading ? "En yüksek teklif senin" : "En yüksek teklif"}, ${fmtEUR(l.topBidEur)}`}. Kasanda ${fmtEUR(balanceEur)} var, kazanırsan ödersin.`
               : `Kasanda ${fmtEUR(balanceEur - cost)} kalır. ${roleName(l.role)}, gücü ${l.overall}, ${l.age} yaşında.`
           }
           onClose={() => setAsking(false)}
           locked={pending}
         >
-          <div className={s.formEnd}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              autoFocus
-              disabled={pending}
-              onClick={() => {
-                act();
-                setAsking(false);
+          {isAuction ? (
+            <form
+              className={s.form}
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                bid();
               }}
             >
-              {label}
-            </button>
-          </div>
+              <label className={s.money}>
+                €
+                <input
+                  inputMode="decimal"
+                  value={bidM}
+                  autoFocus
+                  aria-label="Teklifin, milyon euro"
+                  aria-invalid={!!bidError || undefined}
+                  aria-describedby={`bid-${l.id}`}
+                  disabled={pending}
+                  onChange={(e) => {
+                    setBidM(e.target.value);
+                    setBidError(undefined);
+                  }}
+                />
+                M
+              </label>
+              <p id={`bid-${l.id}`} className={s.formNote} data-bad={!!bidError || undefined} aria-live="polite">
+                {bidError ?? `Piyasa değeri ${fmtEUR(l.marketValueEur)}`}
+              </p>
+              <div className={s.formEnd}>
+                <button type="submit" className="btn btn-primary" disabled={pending || !(bidEur > 0)}>
+                  {pending ? "Bekle…" : label}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className={s.formEnd}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                autoFocus
+                disabled={pending}
+                onClick={() => {
+                  buy();
+                  setAsking(false);
+                }}
+              >
+                {label}
+              </button>
+            </div>
+          )}
         </Dialog>
       )}
       <div className={s.row} onClick={() => setOpen(!open)}>
@@ -397,7 +451,11 @@ function MarketRow({
         {/* Read from Date.now() during render, so the server's minute and the
             hydrating browser's can differ by one. */}
         <span className={s.note} suppressHydrationWarning>
-          {isAuction ? `${leading ? "Öndesin" : "Açık artırma"}, ${closes}` : fit}
+          {isAuction
+            ? `${leading ? "Öndesin" : l.myBidEur !== null ? "Geçildin" : "Açık artırma"}, ${closes}`
+            : l.myAutoBidEur !== null
+              ? `${fmtEUR(l.myAutoBidEur)} olunca alınacak`
+              : fit}
         </span>
         <span className={s.ovr} title="Genel güç">
           {l.overall}
@@ -412,9 +470,10 @@ function MarketRow({
           type="button"
           className="btn"
           disabled={!canAfford || !windowOpen || pending}
-          title={isAuction ? `Teklifin ${fmtEUR(nextBid)} olur` : undefined}
           onClick={(e) => {
             e.stopPropagation();
+            setBidM(String(nextBid / 1_000_000).replace(".", ","));
+            setBidError(undefined);
             setAsking(true);
           }}
         >
@@ -439,13 +498,27 @@ function MarketRow({
           <p>
             {nationName(l.nationality)}, {l.sellerClubName ?? "kulüpsüz"}. Piyasa değeri {fmtEUR(l.marketValueEur)},{" "}
             {l.hoursOn < 1 ? "ilana az önce çıktı" : `${durationTr(l.hoursOn * 3600).split(" ").slice(0, 2).join(" ")} önce ilana çıktı`}.
+            {l.myBidEur !== null && ` Teklifin ${fmtEUR(l.myBidEur)}.`}
             {squadBest !== undefined && ` Bu mevkide en iyi oyuncun ${squadBest}.`}
           </p>
           <div className={s.actions}>
             <Link href={`/player/${l.playerId}`} className="btn btn-ghost">
               Oyuncu Sayfası
             </Link>
-            <ListingExtraActions listingId={l.id} playerId={l.playerId} priceEur={l.priceEur} watching={l.watching} />
+            <ListingExtraActions
+              listingId={l.id}
+              playerId={l.playerId}
+              priceEur={l.priceEur}
+              watching={l.watching}
+              autoBidEur={l.myAutoBidEur}
+              // An auction never gets cheaper, so there is no price to wait for.
+              canAutoBuy={!isAuction && windowOpen}
+            />
+            {isAuction && l.myBidEur !== null && (
+              <button type="button" className="btn btn-ghost" disabled={pending} onClick={pullBid}>
+                Teklifimi Geri Çek
+              </button>
+            )}
           </div>
         </div>
       )}

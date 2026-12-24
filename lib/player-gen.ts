@@ -171,7 +171,7 @@ export function generatePlayer(opts: {
   const role = opts.role ?? rollRole(opts.position, r);
   const { overall, potential } = rollRating(opts.age, opts.tier, r);
   const attrs = attributesFor(overall, role, r);
-  const value = marketValueCents(overall, potential, opts.age);
+  const value = marketValueCents(overall, potential, opts.age, opts.position);
   return {
     name: opts.name,
     position: opts.position,

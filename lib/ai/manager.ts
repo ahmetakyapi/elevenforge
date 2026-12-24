@@ -23,19 +23,25 @@
  * Everything here is deterministic per club per day (see dailyRng) and
  * idempotent via clubs.aiLastRunAt, so a retried cron does not double-spend.
  */
-import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { autoLineup, isAvailable } from "@/lib/lineup";
+import { refereeFor, seedFromId } from "@/lib/engine/referees";
+import { isAvailable } from "@/lib/lineup";
 import {
   DISTRESS_SALE_RATE,
-  MAX_AI_PRICE_MULTIPLIER,
+  freeAgentFeeCents,
   MIN_AI_ASKING_MULTIPLIER,
 } from "@/lib/economy";
 import { creditClub, debitClub, purchaseFacilityLevel } from "@/lib/money";
-import { cancelBidsForListings } from "@/lib/jobs/bids";
+import {
+  closeDealsForPlayer,
+  freeJerseyNumber,
+  settledStatus,
+} from "@/lib/transfer-move";
 import {
   clubs,
   feedEvents,
+  fixtures,
   leagues,
   players,
   transferBids,
@@ -47,13 +53,41 @@ import {
 } from "@/lib/schema";
 import { SPONSORS } from "@/lib/sponsors";
 import { STAFF } from "@/lib/staff";
+import { chooseGamePlan } from "./game-plan";
 import { syncInactiveManagers } from "./inactivity";
 import { dailyRng, traitForClub, type AiTrait } from "./profile";
+import {
+  POSITION_CAP,
+  POSITION_FLOOR,
+  STARTERS,
+  askingMultiplier,
+  buyerContext,
+  capForRecentSigning,
+  counterReason,
+  euroM,
+  fitFor,
+  isExpendable,
+  listingCapCents,
+  recentSince,
+  refusalReason,
+  standingOf,
+  walkAwayMultiplier,
+  type Fit,
+  type RecentMove,
+} from "./valuation";
 import { transferWindow } from "@/lib/transfer-window";
 
 /** A squad this size can always field 11 plus cover for injuries. */
 const HARD_MIN_SQUAD = 16;
 const MAX_SQUAD = 26;
+/**
+ * A full squad still makes room for somebody who would walk into the side;
+ * releaseSurplus brings the number back down. With a hard stop at MAX_SQUAD
+ * most bots stopped shopping after one season of academy intake.
+ */
+const STARTER_ROOM = 2;
+const hasRoomFor = (squad: DBPlayer[], fit: Fit) =>
+  squad.length < MAX_SQUAD + (fit.kind === "starter" ? STARTER_ROOM : 0);
 const OFFER_TTL_MS = 3 * 24 * 3600 * 1000;
 /** Mirrors upgradeCostCents in app/(app)/dashboard/upgrade-actions.ts. */
 const FACILITY_BASE_COST_CENTS = 500_000_000;
@@ -69,46 +103,51 @@ function valueToClub(p: DBPlayer, trait: AiTrait): number {
   return p.overall + youth + ceiling;
 }
 
-/**
- * The minimum a club must keep in each position, whatever else it does.
- *
- * Without this the AI would happily sell its last goalkeeper: listSurplus
- * offloads the least valuable players (a backup keeper rates low) and
- * emergencySales offloads the most valuable (the first-choice keeper rates
- * high), so across a few seasons a club could end up with none at all and
- * field an outfielder in goal for the rest of its life.
- */
-const POSITION_FLOOR: Record<DBPlayer["position"], number> = {
-  GK: 2,
-  DEF: 4,
-  MID: 4,
-  FWD: 2,
-};
-
-/** Can this player be sold without breaching the positional floor? */
-function isExpendable(p: DBPlayer, squad: DBPlayer[]): boolean {
-  const inPosition = squad.filter((s) => s.position === p.position).length;
-  return inPosition > POSITION_FLOOR[p.position];
+/** Take a sold player out of the squad the rest of this tick works from. */
+function dropFrom(squad: DBPlayer[], id: string): void {
+  const i = squad.findIndex((p) => p.id === id);
+  if (i >= 0) squad.splice(i, 1);
 }
 
-/** Which position is this squad thinnest in? */
-function squadNeeds(squad: DBPlayer[]): Array<DBPlayer["position"]> {
-  const target: Record<DBPlayer["position"], number> = {
-    GK: 2,
-    DEF: 6,
-    MID: 7,
-    FWD: 5,
+/** What one league looks like to every bot in it, loaded once per sweep. */
+type LeagueView = {
+  clubs: Map<string, Pick<Club, "id" | "name" | "aiManaged" | "prestige" | "division">>;
+  /** Signings from the last two weeks, by player: see capForRecentSigning. */
+  recent: Map<string, RecentMove>;
+};
+
+async function loadLeagueView(leagueId: string, now: Date): Promise<LeagueView> {
+  const [clubRows, moves] = await Promise.all([
+    db
+      .select({
+        id: clubs.id,
+        name: clubs.name,
+        aiManaged: clubs.aiManaged,
+        prestige: clubs.prestige,
+        division: clubs.division,
+      })
+      .from(clubs)
+      .where(eq(clubs.leagueId, leagueId)),
+    db
+      .select()
+      .from(transferHistory)
+      .where(
+        and(
+          eq(transferHistory.leagueId, leagueId),
+          gt(transferHistory.completedAt, recentSince(now)),
+        ),
+      )
+      .orderBy(asc(transferHistory.completedAt)),
+  ]);
+  return {
+    clubs: new Map(clubRows.map((c) => [c.id, c])),
+    recent: new Map(
+      moves.map((m) => [
+        m.playerId,
+        { clubId: m.toClubId, priceCents: Number(m.priceCents) },
+      ]),
+    ),
   };
-  const have: Record<DBPlayer["position"], number> = {
-    GK: 0,
-    DEF: 0,
-    MID: 0,
-    FWD: 0,
-  };
-  for (const p of squad) have[p.position]++;
-  return (["GK", "DEF", "MID", "FWD"] as const)
-    .filter((pos) => have[pos] < target[pos])
-    .sort((a, b) => target[a] - have[a] - (target[b] - have[b]));
 }
 
 /** 1. Team sheet + 2. tactics. */
@@ -118,33 +157,41 @@ async function manageTeamSheet(
   trait: AiTrait,
   rng: () => number,
 ): Promise<void> {
-  const formation =
-    trait.preferredFormations[
-      Math.floor(rng() * trait.preferredFormations.length)
-    ] ?? "4-4-2";
-
-  // Nudge the dials around the personality's baseline so a bot does not play
-  // the identical shape every single week.
-  const jitter = () => (rng() < 0.5 ? 0 : rng() < 0.5 ? -1 : 1);
-  const clamp = (n: number) => Math.max(0, Math.min(4, n));
-
-  const lineup = autoLineup(squad, formation);
+  const [fx] = await db
+    .select()
+    .from(fixtures)
+    .where(
+      and(
+        eq(fixtures.leagueId, club.leagueId),
+        eq(fixtures.status, "scheduled"),
+        or(eq(fixtures.homeClubId, club.id), eq(fixtures.awayClubId, club.id)),
+      ),
+    )
+    .orderBy(asc(fixtures.scheduledAt))
+    .limit(1);
+  const isHome = fx?.homeClubId === club.id;
+  const opponent = fx
+    ? await db
+        .select()
+        .from(players)
+        .where(eq(players.clubId, isHome ? fx.awayClubId : fx.homeClubId))
+    : [];
+  const plan = chooseGamePlan({
+    squad,
+    trait,
+    rng,
+    next: fx
+      ? { opponent, isHome, refereeStrictness: refereeFor(fx.rngSeed ?? seedFromId(fx.id)).strictness }
+      : null,
+  });
   await db
     .update(clubs)
     .set({
-      formation,
-      mentality: clamp(trait.mentality + jitter()),
-      pressing: clamp(trait.pressing + jitter()),
-      tempo: clamp(trait.tempo + jitter()),
-      // The bots use the same seven dials a human has. Left out, every AI
-      // club played neutral on the four new ones while humans could push
-      // them to the extremes — a dial nobody on the other side ever moves is
-      // not a tactic, it is a handicap.
-      defLine: clamp(trait.defLine + jitter()),
-      passingStyle: clamp(trait.passingStyle + jitter()),
-      width: clamp(trait.width + jitter()),
-      aggression: clamp(trait.aggression + jitter()),
-      lineupJson: JSON.stringify(lineup),
+      formation: plan.formation,
+      ...plan.dials,
+      lineupJson: JSON.stringify(plan.lineup),
+      // No written changes: the engine's own bench reads the match as it goes.
+      subPlanJson: "[]",
     })
     .where(eq(clubs.id, club.id));
 }
@@ -163,8 +210,11 @@ async function listSurplus(
   squad: DBPlayer[],
   trait: AiTrait,
   rng: () => number,
+  view: LeagueView,
 ): Promise<number> {
   if (squad.length <= trait.minSquad) return 0;
+  // An overfull dressing room clears out faster than a comfortable one.
+  const maxListed = squad.length > MAX_SQUAD ? 5 : 3;
 
   const alreadyListed = await db
     .select({ playerId: transferListings.playerId })
@@ -175,20 +225,29 @@ async function listSurplus(
         eq(transferListings.status, "active"),
       ),
     );
-  if (alreadyListed.length >= 3) return 0;
+  if (alreadyListed.length >= maxListed) return 0;
   const listedIds = new Set(alreadyListed.map((r) => r.playerId));
 
   // Sell from the bottom of the pecking order: the least useful players the
   // club can spare without dropping below its comfort level.
   const ranked = [...squad]
-    .filter((p) => !listedIds.has(p.id) && p.status !== "listed")
+    .filter((p) => {
+      if (listedIds.has(p.id) || p.status === "listed") return false;
+      // Somebody signed last week is not surplus this week.
+      if (view.recent.has(p.id)) return false;
+      const standing = standingOf(p, squad);
+      return standing === "squad" || standing === "surplus";
+    })
     .sort((a, b) => valueToClub(a, trait) - valueToClub(b, trait));
 
-  const room = Math.min(3 - alreadyListed.length, squad.length - trait.minSquad);
+  const room = Math.min(
+    maxListed - alreadyListed.length,
+    squad.length - alreadyListed.length - trait.minSquad,
+  );
   let listed = 0;
   // Track the squad as it shrinks so the floor is checked against reality,
   // not against the roster as it was at the start of the tick.
-  const remaining = [...squad];
+  const remaining = squad.filter((p) => !listedIds.has(p.id));
   for (const p of ranked.slice(0, room)) {
     if (rng() > 0.5) continue;
     if (!isExpendable(p, remaining)) continue;
@@ -237,10 +296,11 @@ async function listSurplus(
  * nothing is ever worth buying is not a transfer market.
  *
  * Real clubs sell good players when they are covered in that position. This
- * looks for genuine depth — a position carrying two players clearly above the
- * floor — and offers the SECOND best of them. The first choice is never for
- * sale, so a club never weakens its own XI, and the asking price carries a
- * premium because it does not need the money.
+ * looks for genuine depth and offers the best man OUTSIDE the starting line.
+ * It used to offer the second best in the position, which is a starter
+ * everywhere but in goal: the biggest club in the league auctioned off half
+ * its strike force to a side in the bottom three. The asking price carries a
+ * premium because the club does not need the money.
  *
  * One per tick, so quality trickles into the market rather than flooding it.
  */
@@ -258,6 +318,7 @@ async function listQualitySurplus(
   squad: DBPlayer[],
   trait: AiTrait,
   rng: () => number,
+  view: LeagueView,
 ): Promise<number> {
   if (squad.length <= trait.minSquad) return 0;
   // A reluctant seller mostly sits on its depth.
@@ -286,21 +347,20 @@ async function listQualitySurplus(
       .sort((a, b) => b.overall - a.overall);
 
     // Depth means a spare body ABOVE the floor, not merely meeting it.
-    if (inPos.length < POSITION_FLOOR[position] + 2) continue;
-
-    // Never the first choice — selling him would weaken the XI, which is the
-    // one thing a club managing itself should not do voluntarily.
-    const second = inPos[1];
+    if (inPos.length <= POSITION_FLOOR[position]) continue;
+    const second = inPos
+      .slice(STARTERS[position])
+      .find((p) => !view.recent.has(p.id));
     if (!second) continue;
     // Only worth surfacing if he would actually interest somebody.
-    if (second.overall < 74) continue;
+    if (second.overall < 72) continue;
     candidates.push(second);
   }
   if (candidates.length === 0) return 0;
 
   // Offer the best of the spare men — that is the one another club wants.
   const pick = candidates.sort((a, b) => b.overall - a.overall)[0];
-  if (!isExpendable(pick, squad)) return 0;
+  if (!isExpendable(pick, squad.filter((p) => !listedIds.has(p.id)))) return 0;
 
   // A club selling from strength is not desperate: it asks above the odds.
   // The floor is MIN_AI_ASKING_MULTIPLIER so this can never undercut what the
@@ -380,25 +440,13 @@ async function emergencySales(
 
     const moved = await db
       .update(players)
-      .set({ clubId: null, status: "active" })
+      .set({ clubId: null, status: settledStatus() })
       .where(and(eq(players.id, p.id), eq(players.clubId, club.id)))
       .returning();
     if (moved.length === 0) continue;
 
-    const pulled = await db
-      .update(transferListings)
-      .set({ status: "withdrawn" })
-      .where(
-        and(
-          eq(transferListings.playerId, p.id),
-          eq(transferListings.status, "active"),
-        ),
-      )
-      .returning();
-    // A distress sale can pull a player who was mid-auction. Close the bids
-    // with him, or those clubs wait on a listing that will never resolve —
-    // resolveTransferBids only looks at listings still marked 'active'.
-    await cancelBidsForListings(pulled.map((l) => l.id));
+    // A distress sale can pull a player who was mid-auction or under offer.
+    await closeDealsForPlayer(p.id);
     await creditClub(club.id, fee, undefined, {
       kind: "transfer_out",
       note: `${p.name} (zorunlu satış)`,
@@ -407,10 +455,11 @@ async function emergencySales(
       leagueId: club.leagueId,
       clubId: club.id,
       eventType: "transfer",
-      text: `${club.name} mali sıkıntı nedeniyle ${p.name}'i satmak zorunda kaldı (€${(fee / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
+      text: `${club.name} mali sıkıntı nedeniyle ${p.name} ile yollarını ayırdı (€${(fee / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
     });
     const idx = remaining.findIndex((r) => r.id === p.id);
     if (idx >= 0) remaining.splice(idx, 1);
+    dropFrom(squad, p.id);
     deficit -= fee;
     size--;
     sold++;
@@ -537,46 +586,144 @@ async function developClub(
   return out;
 }
 
-/** 5a. Sign a free agent when the squad is short. */
+/**
+ * 4d. Let go of players nobody bought.
+ *
+ * Every season roll hands each club up to three academy players, and a listing
+ * only shrinks a squad if somebody buys. So squads crept from 25 to 29 in one
+ * season, passed MAX_SQUAD, and from then on the club could not sign anyone
+ * for the rest of the game. A manager in that position releases people.
+ */
+async function releaseSurplus(
+  club: Club,
+  squad: DBPlayer[],
+  trait: AiTrait,
+  view: LeagueView,
+): Promise<number> {
+  let released = 0;
+  while (squad.length > MAX_SQUAD && released < 2) {
+    const pick = squad
+      .filter(
+        (p) =>
+          p.status === "active" &&
+          !p.loanOwnerClubId &&
+          !view.recent.has(p.id) &&
+          isExpendable(p, squad) &&
+          standingOf(p, squad) !== "starter" &&
+          standingOf(p, squad) !== "star",
+      )
+      .sort((a, b) => {
+        // An overcrowded position empties first, then the least useful man.
+        const crowd = (p: DBPlayer) =>
+          squad.filter((s) => s.position === p.position).length >
+          POSITION_CAP[p.position]
+            ? 1
+            : 0;
+        return crowd(b) - crowd(a) || valueToClub(a, trait) - valueToClub(b, trait);
+      })[0];
+    if (!pick) break;
+    const gone = await db
+      .update(players)
+      .set({ clubId: null, jerseyNumber: null })
+      .where(
+        and(
+          eq(players.id, pick.id),
+          eq(players.clubId, club.id),
+          eq(players.status, "active"),
+        ),
+      )
+      .returning();
+    dropFrom(squad, pick.id);
+    if (gone.length === 0) continue;
+    await closeDealsForPlayer(pick.id);
+    released++;
+  }
+  return released;
+}
+
+/** 5a. Sign a free agent who fills a gap or improves the side. */
 async function signFreeAgents(
   club: Club,
   squad: DBPlayer[],
   trait: AiTrait,
+  view: LeagueView,
 ): Promise<number> {
-  if (squad.length >= MAX_SQUAD) return 0;
-  const needs = squadNeeds(squad);
-  if (needs.length === 0 && squad.length > trait.minSquad) return 0;
+  if (squad.length >= MAX_SQUAD + STARTER_ROOM) return 0;
 
+  // On the market is not free: a player with an open listing is bought there.
   const pool = await db
-    .select()
+    .select({ player: players })
     .from(players)
-    .where(and(eq(players.leagueId, club.leagueId), isNull(players.clubId)));
+    .leftJoin(
+      transferListings,
+      and(
+        eq(transferListings.playerId, players.id),
+        eq(transferListings.status, "active"),
+      ),
+    )
+    .where(
+      and(
+        eq(players.leagueId, club.leagueId),
+        isNull(players.clubId),
+        isNull(transferListings.id),
+      ),
+    );
   if (pool.length === 0) return 0;
 
-  const wanted = pool
-    .filter((p) => needs.length === 0 || needs.includes(p.position))
-    .sort((a, b) => valueToClub(b, trait) - valueToClub(a, trait));
+  const [fresh] = await db
+    .select({ balance: clubs.balanceCents })
+    .from(clubs)
+    .where(eq(clubs.id, club.id));
+  let budget = Math.round(Number(fresh?.balance ?? 0) * trait.splurge);
 
   let signed = 0;
-  for (const p of wanted.slice(0, 2)) {
-    const fee = Math.round(Number(p.marketValueCents) / 5);
-    const paid = await debitClub(club.id, fee, undefined, {
+  while (signed < 2) {
+    // Judged again after each signing, because the first may have closed the
+    // gap the second was meant for.
+    const target = pool
+      .filter((row) => !squad.some((s) => s.id === row.player.id))
+      .map((row) => ({
+        player: row.player,
+        // The same signing-on fee a human pays. Bots used to pay half of it.
+        fee: freeAgentFeeCents(Number(row.player.marketValueCents), row.player.overall),
+        fit: fitFor(row.player, squad, trait),
+      }))
+      .filter(
+        (c) => c.fit !== null && hasRoomFor(squad, c.fit) && c.fee <= budget,
+      )
+      .sort((a, b) => b.fit!.score - a.fit!.score)[0];
+    if (!target) break;
+    const p = target.player;
+    pool.splice(pool.findIndex((row) => row.player.id === p.id), 1);
+
+    const paid = await debitClub(club.id, target.fee, undefined, {
       kind: "free_agent_fee",
       note: p.name,
     });
-    if (!paid) break;
+    if (!paid) continue;
+    const jersey = await freeJerseyNumber(club.id);
     const claimed = await db
       .update(players)
-      .set({ clubId: club.id, status: "active" })
+      .set({ clubId: club.id, status: settledStatus(), jerseyNumber: jersey })
       .where(and(eq(players.id, p.id), isNull(players.clubId)))
       .returning();
     if (claimed.length === 0) {
-      await creditClub(club.id, fee, undefined, {
+      await creditClub(club.id, target.fee, undefined, {
         kind: "transfer_refund",
         note: p.name,
       }); // someone beat us to him
       continue;
     }
+    budget -= target.fee;
+    squad.push(claimed[0]);
+    view.recent.set(p.id, { clubId: club.id, priceCents: target.fee });
+    await db.insert(transferHistory).values({
+      leagueId: club.leagueId,
+      playerId: p.id,
+      fromClubId: null,
+      toClubId: club.id,
+      priceCents: target.fee,
+    });
     await db.insert(feedEvents).values({
       leagueId: club.leagueId,
       clubId: club.id,
@@ -607,8 +754,9 @@ async function bidOnAuctions(
   squad: DBPlayer[],
   trait: AiTrait,
   rng: () => number,
+  view: LeagueView,
 ): Promise<number> {
-  if (squad.length >= MAX_SQUAD) return 0;
+  if (squad.length >= MAX_SQUAD + STARTER_ROOM) return 0;
   const [fresh] = await db.select().from(clubs).where(eq(clubs.id, club.id));
   if (!fresh || fresh.balanceCents <= 0) return 0;
   const budget = Math.round(fresh.balanceCents * trait.splurge);
@@ -636,29 +784,6 @@ async function bidOnAuctions(
     .where(inArray(players.id, open.map((l) => l.playerId)));
   const byId = new Map(listedPlayers.map((p) => [p.id, p]));
 
-  // Who is selling decides how high this club may go — see the ceiling below.
-  const sellerIds = open
-    .map((l) => l.sellerClubId)
-    .filter((id): id is string => id !== null);
-  const humanSellers = new Set(
-    sellerIds.length === 0
-      ? []
-      : (
-          await db
-            .select({ id: clubs.id, ai: clubs.aiManaged })
-            .from(clubs)
-            .where(inArray(clubs.id, sellerIds))
-        )
-          .filter((c) => !c.ai)
-          .map((c) => c.id),
-  );
-
-  const needs = squadNeeds(squad);
-  const squadAvg =
-    squad.length > 0
-      ? squad.reduce((s, p) => s + p.overall, 0) / squad.length
-      : 60;
-
   // Current top bid per listing, so a raise is a raise.
   const topByListing = new Map<string, number>();
   const existing = await db
@@ -685,18 +810,25 @@ async function bidOnAuctions(
   }
 
   const candidates = open
-    .map((l) => ({ listing: l, player: byId.get(l.playerId) }))
+    .map((l) => {
+      const player = byId.get(l.playerId);
+      return { listing: l, player, fit: player ? fitFor(player, squad, trait) : null };
+    })
     .filter(
-      (c): c is { listing: (typeof open)[number]; player: DBPlayer } =>
+      (c): c is { listing: (typeof open)[number]; player: DBPlayer; fit: Fit } =>
         !!c.player &&
+        !!c.fit &&
+        hasRoomFor(squad, c.fit) &&
         c.player.clubId !== club.id &&
-        !alreadyBid.has(c.listing.id) &&
-        (c.player.overall > squadAvg - 2 || needs.includes(c.player.position)),
+        !alreadyBid.has(c.listing.id),
     )
-    .sort((a, b) => valueToClub(b.player, trait) - valueToClub(a.player, trait));
+    .sort((a, b) => b.fit.score - a.fit.score);
 
   let placed = 0;
-  for (const c of candidates.slice(0, 2)) {
+  // At most two live bids a day, but look further down the list than two: the
+  // best man is often out of reach, and giving up there left auctions unsold.
+  for (const c of candidates.slice(0, 6)) {
+    if (placed >= 2) break;
     if (rng() > 0.6) continue;
     /*
       How high this club will go, and why it depends on the seller.
@@ -717,13 +849,18 @@ async function bidOnAuctions(
     */
     const sellerIsHuman =
       c.listing.sellerClubId !== null &&
-      humanSellers.has(c.listing.sellerClubId);
-    const multiplier = sellerIsHuman
-      ? MAX_AI_PRICE_MULTIPLIER
-      : MIN_AI_ASKING_MULTIPLIER * 1.15;
+      view.clubs.get(c.listing.sellerClubId)?.aiManaged === false;
     const ceiling = Math.min(
       budget,
-      Math.round(Number(c.player.marketValueCents) * multiplier),
+      sellerIsHuman
+        ? listingCapCents(c.player, view.recent.get(c.player.id))
+        : Math.round(
+            Number(c.player.marketValueCents) *
+              Math.max(
+                MIN_AI_ASKING_MULTIPLIER * 1.15,
+                walkAwayMultiplier(c.fit, trait, false),
+              ),
+          ),
     );
     const top = topByListing.get(c.listing.id) ?? 0;
     // Open at the asking price; otherwise raise over the leader.
@@ -755,11 +892,12 @@ async function buyFromMarket(
   squad: DBPlayer[],
   trait: AiTrait,
   rng: () => number,
+  view: LeagueView,
 ): Promise<number> {
-  if (squad.length >= MAX_SQUAD) return 0;
+  if (squad.length >= MAX_SQUAD + STARTER_ROOM) return 0;
   const [fresh] = await db.select().from(clubs).where(eq(clubs.id, club.id));
   if (!fresh || fresh.balanceCents <= 0) return 0;
-  const budget = Math.round(fresh.balanceCents * trait.splurge);
+  let budget = Math.round(fresh.balanceCents * trait.splurge);
   if (budget <= 0) return 0;
 
   const listings = await db
@@ -769,12 +907,12 @@ async function buyFromMarket(
       and(
         eq(transferListings.leagueId, club.leagueId),
         eq(transferListings.status, "active"),
-        // Never buy your own player back.
-        //
-        // `seller <> $id` evaluates to NULL — not true — for the null-seller
-        // rows that lib/jobs/transfer-bots.ts creates as free-agent stock, so
-        // this filter silently excluded the entire bot market and no AI club
-        // had ever bought from it. The null case has to be spelled out.
+        // Auctions are not for sale at the asking price; bidOnAuctions handles
+        // those. Buying one here would bypass every other bidder.
+        isNull(transferListings.bidsCloseAt),
+        // Never buy your own player back. `seller <> $id` is NULL, not true,
+        // for the null-seller rows of the bot market, so the null case has to
+        // be spelled out.
         or(
           isNull(transferListings.sellerClubId),
           ne(transferListings.sellerClubId, club.id),
@@ -783,45 +921,41 @@ async function buyFromMarket(
     );
   if (listings.length === 0) return 0;
 
-  const needs = squadNeeds(squad);
-  const playerIds = listings.map((l) => l.playerId);
   const listedPlayers = await db
     .select()
     .from(players)
-    .where(inArray(players.id, playerIds));
+    .where(inArray(players.id, listings.map((l) => l.playerId)));
   const byId = new Map(listedPlayers.map((p) => [p.id, p]));
 
-  const squadAvg =
-    squad.length > 0
-      ? squad.reduce((s, p) => s + p.overall, 0) / squad.length
-      : 60;
-
-  const candidates = listings
-    .map((l) => ({ listing: l, player: byId.get(l.playerId) }))
-    .filter(
-      (c): c is { listing: (typeof listings)[number]; player: DBPlayer } =>
-        !!c.player &&
-        c.player.clubId !== club.id &&
-        // Auctions are not for sale at the asking price — bidOnAuctions
-        // handles those. Buying one here would bypass every other bidder.
-        c.listing.bidsCloseAt === null &&
-        c.listing.priceCents <= budget &&
-        // Never pay a silly price. A price-blind buyer turns the listing
-        // band into a money printer: sign someone cheap, list at the top of
-        // the band, let the AI buy at the asking price.
-        c.listing.priceCents <=
-          Number(c.player.marketValueCents) * MAX_AI_PRICE_MULTIPLIER &&
-        // Only buy someone who actually improves the squad, or fills a hole.
-        (c.player.overall > squadAvg - 2 || needs.includes(c.player.position)),
-    )
-    .sort(
-      (a, b) =>
-        valueToClub(b.player, trait) - valueToClub(a.player, trait),
-    );
-
+  const considered = new Set<string>();
   let bought = 0;
-  for (const c of candidates.slice(0, 2)) {
+  for (let look = 0; look < 6 && bought < 2; look++) {
+    // The best available for the squad as it is NOW: after signing a right
+    // back the club no longer needs the second one it had its eye on.
+    const c = listings
+      .map((listing) => {
+        const player = byId.get(listing.playerId);
+        return { listing, player, fit: player ? fitFor(player, squad, trait) : null };
+      })
+      .filter(
+        (x): x is { listing: (typeof listings)[number]; player: DBPlayer; fit: Fit } =>
+          !!x.player &&
+          !!x.fit &&
+          hasRoomFor(squad, x.fit) &&
+          !considered.has(x.listing.id) &&
+          x.player.clubId !== club.id &&
+          x.listing.priceCents <= budget &&
+          // Never pay a silly price. A price-blind buyer turns the listing
+          // band into a money printer: sign someone cheap, list him at the top
+          // of the band, let the AI buy.
+          x.listing.priceCents <=
+            listingCapCents(x.player, view.recent.get(x.player.id)),
+      )
+      .sort((a, b) => b.fit.score - a.fit.score)[0];
+    if (!c) break;
+    considered.add(c.listing.id);
     if (rng() > 0.55) continue;
+
     const claimed = await db
       .update(transferListings)
       .set({ status: "sold" })
@@ -833,8 +967,10 @@ async function buyFromMarket(
       )
       .returning();
     if (claimed.length === 0) continue;
+    // The price may have decayed since the read; pay what is on the tag now.
+    const price = Number(claimed[0].priceCents);
 
-    const paid = await debitClub(club.id, c.listing.priceCents, undefined, {
+    const paid = await debitClub(club.id, price, undefined, {
       kind: "transfer_in",
       note: c.player.name,
     });
@@ -845,9 +981,10 @@ async function buyFromMarket(
         .where(eq(transferListings.id, c.listing.id));
       continue;
     }
+    const jersey = await freeJerseyNumber(club.id);
     const moved = await db
       .update(players)
-      .set({ clubId: club.id, status: "active" })
+      .set({ clubId: club.id, status: settledStatus(), jerseyNumber: jersey })
       .where(
         and(
           eq(players.id, c.player.id),
@@ -858,13 +995,10 @@ async function buyFromMarket(
       )
       .returning();
     if (moved.length === 0) {
-      // Somebody else took him between the claim and the move. Refund — and
-      // then finish the job: this used to `continue` with the listing still
-      // marked 'sold' and the player still 'listed', so he was invisible to
-      // team selection until runPriceDecay's stranded-listing self-heal
-      // happened to sweep him up. buyListing has always cleaned up after
-      // itself here; this path did not.
-      await creditClub(club.id, c.listing.priceCents, undefined, {
+      // Somebody else took him between the claim and the move. Refund, void
+      // the listing and release the player, or he stays 'listed' and invisible
+      // to team selection.
+      await creditClub(club.id, price, undefined, {
         kind: "transfer_refund",
         note: c.player.name,
       });
@@ -874,33 +1008,61 @@ async function buyFromMarket(
         .where(eq(transferListings.id, c.listing.id));
       await db
         .update(players)
-        .set({ status: "active" })
+        .set({ status: settledStatus() })
         .where(and(eq(players.id, c.player.id), eq(players.status, "listed")));
       continue;
     }
     if (c.listing.sellerClubId) {
-      await creditClub(c.listing.sellerClubId, c.listing.priceCents, undefined, {
+      await creditClub(c.listing.sellerClubId, price, undefined, {
         kind: "transfer_out",
         note: c.player.name,
       });
     }
+    await closeDealsForPlayer(c.player.id);
     await db.insert(transferHistory).values({
       leagueId: club.leagueId,
       playerId: c.player.id,
       fromClubId: c.listing.sellerClubId,
       toClubId: club.id,
-      priceCents: c.listing.priceCents,
+      priceCents: price,
     });
     await db.insert(feedEvents).values({
       leagueId: club.leagueId,
       clubId: club.id,
       eventType: "transfer",
-      text: `${club.name}, ${c.player.name} transferini bitirdi (€${(c.listing.priceCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
+      text: `${club.name}, ${c.player.name} transferini bitirdi (${euroM(price)}).`,
     });
+    squad.push(moved[0]);
+    view.recent.set(c.player.id, { clubId: club.id, priceCents: price });
+    budget -= price;
     bought++;
   }
   return bought;
 }
+
+/** The furthest this club goes for a player another club owns, in cents. */
+function directLimit(
+  p: DBPlayer,
+  fit: Fit,
+  trait: AiTrait,
+  view: LeagueView,
+): number {
+  const sellerIsHuman = view.clubs.get(p.clubId ?? "")?.aiManaged === false;
+  return capForRecentSigning(
+    p,
+    view.recent.get(p.id),
+    Math.round(
+      Number(p.marketValueCents) * walkAwayMultiplier(fit, trait, sellerIsHuman),
+    ),
+  );
+}
+
+/** How far above its own limit a club still treats a counter as negotiation. */
+const SERIOUS_COUNTER = 1.25;
+/** Offers a manager can have on the desk before bots wait their turn. */
+const MAX_APPROACHES_PER_CLUB = 3;
+/** How long a club leaves a player alone after its last approach for him. */
+const APPROACH_PAUSE_MS = 10 * 24 * 3600 * 1000;
 
 /** 5c. Approach another club directly for a player who is not for sale. */
 async function sendOffers(
@@ -908,68 +1070,103 @@ async function sendOffers(
   squad: DBPlayer[],
   trait: AiTrait,
   rng: () => number,
+  view: LeagueView,
 ): Promise<number> {
   if (rng() > 0.35) return 0;
-  if (squad.length >= MAX_SQUAD) return 0;
+  if (squad.length >= MAX_SQUAD + STARTER_ROOM) return 0;
   const [fresh] = await db.select().from(clubs).where(eq(clubs.id, club.id));
   if (!fresh) return 0;
   const budget = Math.round(fresh.balanceCents * trait.splurge);
   if (budget < 1_000_000) return 0;
 
-  const needs = squadNeeds(squad);
-
-  // The best player this club currently has in each position. A manager does
-  // not only shop when short — they shop when someone out there is better
-  // than what they have. Restricting offers to shortages meant a fully
-  // stocked bot never approached anyone, so humans were never competed with.
-  const bestOwned: Record<DBPlayer["position"], number> = {
-    GK: 0,
-    DEF: 0,
-    MID: 0,
-    FWD: 0,
-  };
-  for (const p of squad) {
-    bestOwned[p.position] = Math.max(bestOwned[p.position], p.overall);
-  }
-
-  // Look at other clubs' players in this league.
-  const targets = await db
-    .select()
-    .from(players)
-    .where(
-      and(
-        eq(players.leagueId, club.leagueId),
-        ne(players.clubId, club.id),
-        gt(players.overall, 0),
+  const [targets, approached, listedRows, onDesk] = await Promise.all([
+    db
+      .select()
+      .from(players)
+      .where(and(eq(players.leagueId, club.leagueId), ne(players.clubId, club.id))),
+    // Asking about the same man every morning is not negotiating. The old
+    // code always chose the top of one list, so a star with a refusing club
+    // collected the same rejected offer from the same bot all window.
+    db
+      .select({ playerId: transferOffers.playerId })
+      .from(transferOffers)
+      .where(
+        and(
+          eq(transferOffers.fromClubId, club.id),
+          gt(transferOffers.createdAt, new Date(Date.now() - APPROACH_PAUSE_MS)),
+        ),
       ),
-    );
+    db
+      .select({ playerId: transferListings.playerId })
+      .from(transferListings)
+      .where(
+        and(
+          eq(transferListings.leagueId, club.leagueId),
+          eq(transferListings.status, "active"),
+        ),
+      ),
+    db
+      .select({ clubId: transferOffers.toClubId })
+      .from(transferOffers)
+      .where(
+        and(
+          eq(transferOffers.leagueId, club.leagueId),
+          eq(transferOffers.status, "pending"),
+        ),
+      ),
+  ]);
+  const deskOf = new Map<string, number>();
+  for (const o of onDesk) deskOf.set(o.clubId, (deskOf.get(o.clubId) ?? 0) + 1);
+  const skip = new Set([
+    ...[...approached, ...listedRows].map((r) => r.playerId),
+    // Nobody lets go of a man he signed last week.
+    ...view.recent.keys(),
+  ]);
 
   const shortlist = targets
-    .filter((p) => {
-      if (!p.clubId) return false;
-      if (Number(p.marketValueCents) * trait.bidAggression > budget) return false;
-      // Either fills a hole, or is a clear upgrade on what we already have.
-      const fillsNeed = needs.includes(p.position);
-      const isUpgrade = p.overall >= bestOwned[p.position] + 2;
-      return fillsNeed || isUpgrade;
+    .map((p) => {
+      const fit = p.clubId && !skip.has(p.id) ? fitFor(p, squad, trait) : null;
+      return { p, fit, limit: fit ? directLimit(p, fit, trait, view) : 0 };
     })
-    .sort((a, b) => valueToClub(b, trait) - valueToClub(a, trait));
+    .filter((c): c is { p: DBPlayer; fit: Fit; limit: number } => {
+      if (!c.fit || c.fit.kind === "depth" || !hasRoomFor(squad, c.fit)) return false;
+      const value = Number(c.p.marketValueCents);
+      // No bot sells below MIN_AI_ASKING_MULTIPLIER, so an approach that
+      // cannot reach it is wasted ink.
+      const sellerIsHuman = view.clubs.get(c.p.clubId!)?.aiManaged === false;
+      if ((deskOf.get(c.p.clubId!) ?? 0) >= MAX_APPROACHES_PER_CLUB) return false;
+      const entry = sellerIsHuman ? value : value * MIN_AI_ASKING_MULTIPLIER;
+      return entry <= budget && c.limit >= entry;
+    })
+    .sort((a, b) => b.fit.score - a.fit.score)
+    .slice(0, 4);
+  if (shortlist.length === 0) return 0;
 
-  const target = shortlist[0];
-  if (!target?.clubId) return 0;
-
-  const amount = Math.round(
-    Number(target.marketValueCents) * trait.bidAggression,
+  // Not always the top name: four clubs with the same gap would otherwise all
+  // chase one player and none of the other three.
+  const { p: target, limit } =
+    shortlist[Math.floor(rng() * rng() * shortlist.length)] ?? shortlist[0];
+  const amount = Math.min(
+    budget,
+    limit,
+    // A club knows another club will not sell a man it kept off the market at
+    // cost, so it opens where the talk can start. A human gets the club's own
+    // temperament instead: some open low.
+    Math.round(
+      Number(target.marketValueCents) *
+        (view.clubs.get(target.clubId!)?.aiManaged === false
+          ? trait.bidAggression
+          : Math.max(1.15, trait.bidAggression)),
+    ),
   );
   try {
     await db.insert(transferOffers).values({
       leagueId: club.leagueId,
       playerId: target.id,
       fromClubId: club.id,
-      toClubId: target.clubId,
+      toClubId: target.clubId!,
       amountCents: amount,
       expiresAt: new Date(Date.now() + OFFER_TTL_MS),
-      message: `${club.name} ${target.name} için resmi teklif yaptı.`,
     });
   } catch {
     return 0; // already has a pending offer for him
@@ -978,17 +1175,100 @@ async function sendOffers(
 }
 
 /**
+ * 5d. Answer the counters this club has been sent.
+ *
+ * Nobody did, so every counter a human or a bot named sat unanswered until the
+ * window shut: 27 of 29 direct approaches in a measured season died that way.
+ * The club pays the counter if it is within reach, makes one last offer if it
+ * is close, and otherwise says it is out.
+ */
+async function answerCounters(
+  club: Club,
+  squad: DBPlayer[],
+  trait: AiTrait,
+  view: LeagueView,
+): Promise<void> {
+  const open = await db
+    .select({ offer: transferOffers, player: players })
+    .from(transferOffers)
+    .innerJoin(players, eq(players.id, transferOffers.playerId))
+    .where(
+      and(
+        eq(transferOffers.fromClubId, club.id),
+        eq(transferOffers.status, "countered"),
+      ),
+    );
+  if (open.length === 0) return;
+  const [fresh] = await db
+    .select({ balance: clubs.balanceCents })
+    .from(clubs)
+    .where(eq(clubs.id, club.id));
+  let budget = Math.round(Number(fresh?.balance ?? 0) * trait.splurge);
+
+  for (const { offer, player } of open) {
+    const settle = (set: Partial<typeof transferOffers.$inferInsert>) =>
+      db
+        .update(transferOffers)
+        .set(set)
+        .where(
+          and(eq(transferOffers.id, offer.id), eq(transferOffers.status, "countered")),
+        );
+    const fit =
+      player.clubId === offer.toClubId &&
+      squad.length < MAX_SQUAD + STARTER_ROOM
+        ? fitFor(player, squad, trait)
+        : null;
+    const limit = fit ? Math.min(budget, directLimit(player, fit, trait, view)) : 0;
+    const counter = Number(offer.counterCents ?? 0);
+    const amount = Number(offer.amountCents);
+
+    if (fit && counter > 0 && counter <= limit) {
+      await settle({
+        amountCents: counter,
+        counterCents: null,
+        status: "pending",
+        respondedAt: null,
+        expiresAt: new Date(Date.now() + OFFER_TTL_MS),
+        message: `${club.name} istediğiniz ${euroM(counter)} rakamını kabul etti.`,
+      });
+      budget -= counter;
+    } else if (fit && limit >= amount * 1.03 && counter <= limit * SERIOUS_COUNTER) {
+      // Only a counter within reach is worth a better bid. Without this,
+      // asking for €900M was a free way to make any club name its ceiling.
+      await settle({
+        amountCents: limit,
+        counterCents: null,
+        status: "pending",
+        respondedAt: null,
+        expiresAt: new Date(Date.now() + OFFER_TTL_MS),
+        message: `${club.name} teklifini artırdı. Bu son rakamları.`,
+      });
+    } else {
+      await settle({
+        status: "withdrawn",
+        respondedAt: new Date(),
+        message: fit
+          ? `${club.name} için ${euroM(counter)} fazla, çekildiler.`
+          : `${club.name} bu transferden vazgeçti.`,
+      });
+    }
+  }
+}
+
+/**
  * 6. Answer offers this club has received. Humans get a real counterpart:
- *    a fair bid is accepted, a cheap one is countered, an insult is refused.
+ *    a fair bid is accepted, a cheap one is countered, an insult is refused,
+ *    and every answer says why.
  */
 async function respondToOffers(
   club: Club,
   squad: DBPlayer[],
   trait: AiTrait,
+  view: LeagueView,
   /**
    * When false, the club may only REJECT. Accepting moves a player between
    * clubs and countering names a price that becomes bindable the moment the
-   * window reopens — both are trading, and trading is what a closed window
+   * window reopens. Both are trading, and trading is what a closed window
    * stops.
    */
   marketOpen = true,
@@ -1001,90 +1281,94 @@ async function respondToOffers(
         eq(transferOffers.toClubId, club.id),
         eq(transferOffers.status, "pending"),
       ),
-    );
-  if (incoming.length === 0) return 0;
-
-  const byId = new Map(squad.map((p) => [p.id, p]));
+    )
+    // Two clubs after the same man: the better bid is read first, and an equal
+    // one goes to whoever asked earlier.
+    .orderBy(desc(transferOffers.amountCents), asc(transferOffers.createdAt));
   let handled = 0;
 
   for (const offer of incoming) {
-    const p = byId.get(offer.playerId);
-    const reject = async (reason: string) => {
-      await db
+    handled++;
+    // Read from the live squad: a sale two offers ago changes this answer.
+    const p = squad.find((s) => s.id === offer.playerId);
+    const answer = (set: Partial<typeof transferOffers.$inferInsert>) =>
+      db
         .update(transferOffers)
-        .set({ status: "rejected", respondedAt: new Date(), message: reason })
+        .set({ respondedAt: new Date(), ...set })
         .where(
           and(eq(transferOffers.id, offer.id), eq(transferOffers.status, "pending")),
         );
-    };
+    const reject = (reason: string) => answer({ status: "rejected", message: reason });
 
     if (!p) {
       await reject("Bu oyuncu artık kadromuzda değil.");
-      handled++;
+      continue;
+    }
+    if (!marketOpen) {
+      await reject("Transfer dönemi kapalı, teklifi görüşemiyoruz.");
       continue;
     }
     // Never sell down to a squad that cannot field a team.
     if (squad.length <= HARD_MIN_SQUAD) {
       await reject("Kadromuz zaten dar, satış düşünmüyoruz.");
-      handled++;
+      continue;
+    }
+    // Two bots used to pass the same defender back and forth for the same fee.
+    if (view.recent.get(p.id)?.clubId === club.id) {
+      await reject(`${p.name} kulübe daha yeni katıldı, satılık değil.`);
+      continue;
+    }
+    // Men already on the market count as gone.
+    if (!isExpendable(p, squad.filter((s) => s.id === p.id || s.status !== "listed"))) {
+      await reject(
+        p.position === "GK"
+          ? `${p.name} giderse kalede yedeksiz kalırız, satılık değil.`
+          : `Bu mevkide zaten eksiğiz, ${p.name} satılık değil.`,
+      );
       continue;
     }
 
-    const value = Number(p.marketValueCents);
-    // The asking price rises for players the club rates highly and falls for
-    // ones it is happy to move on — but never below what the club would pay
-    // for the same player. See MIN_AI_ASKING_MULTIPLIER: if the two ever
-    // crossed, selling to a bot and buying back became free money.
-    const keenness = trait.sellWillingness;
+    const buyer = view.clubs.get(offer.fromClubId);
+    const context = buyerContext(club, buyer);
     const askingPrice = Math.round(
-      value * Math.max(MIN_AI_ASKING_MULTIPLIER, 1.6 - keenness * 0.25),
+      Number(p.marketValueCents) * askingMultiplier(p, squad, trait, context),
     );
     const amount = Number(offer.amountCents);
 
-    if (amount >= askingPrice && marketOpen) {
+    if (amount >= askingPrice) {
       // Accept: move the player and settle up, guarded at every step.
       const paid = await debitClub(offer.fromClubId, amount, undefined, {
         kind: "transfer_in",
+        note: p.name,
       });
       if (!paid) {
-        await reject("Teklif eden kulübün bütçesi yetersiz.");
-        handled++;
+        await reject("Rakamda anlaştık ama kasanızda bu para yok.");
         continue;
       }
+      const jersey = await freeJerseyNumber(offer.fromClubId);
       const moved = await db
         .update(players)
-        .set({ clubId: offer.fromClubId, status: "active" })
+        .set({
+          clubId: offer.fromClubId,
+          status: settledStatus(),
+          jerseyNumber: jersey,
+        })
         .where(and(eq(players.id, p.id), eq(players.clubId, club.id)))
         .returning();
       if (moved.length === 0) {
         await creditClub(offer.fromClubId, amount, undefined, {
           kind: "transfer_refund",
+          note: p.name,
         });
         await reject("Bu oyuncu artık kadromuzda değil.");
-        handled++;
         continue;
       }
       await creditClub(club.id, amount, undefined, {
         kind: "transfer_out",
+        note: p.name,
       });
-      await db
-        .update(transferOffers)
-        .set({
-          status: "accepted",
-          respondedAt: new Date(),
-          message: "Teklif kabul edildi.",
-        })
-        .where(eq(transferOffers.id, offer.id));
-      // Any open listing for him is now void.
-      await db
-        .update(transferListings)
-        .set({ status: "withdrawn" })
-        .where(
-          and(
-            eq(transferListings.playerId, p.id),
-            eq(transferListings.status, "active"),
-          ),
-        );
+      await answer({ status: "accepted", message: "Teklif kabul edildi." });
+      await closeDealsForPlayer(p.id, offer.id);
       await db.insert(transferHistory).values({
         leagueId: club.leagueId,
         playerId: p.id,
@@ -1096,35 +1380,25 @@ async function respondToOffers(
         leagueId: club.leagueId,
         clubId: offer.fromClubId,
         eventType: "transfer",
-        text: `${p.name}, ${club.name} kulübünden ayrıldı (€${(amount / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
+        text: `${p.name}, ${club.name} kulübünden ${buyer?.name ?? "yeni kulübüne"} kulübüne geçti (${euroM(amount)}).`,
       });
-      handled++;
+      dropFrom(squad, p.id);
+      view.recent.set(p.id, { clubId: offer.fromClubId, priceCents: amount });
       continue;
     }
 
-    if (amount >= askingPrice * 0.72 && marketOpen) {
-      // Close enough to talk: name a price. Also behind the window: a counter
-      // is a priced commitment that acceptCounterOffer can convert the instant
-      // the market reopens, and 'countered' is not touched by the stale-offer
-      // sweep (which only expires 'pending'), so one named during a closed
-      // window would sit there indefinitely.
-      await db
-        .update(transferOffers)
-        .set({
-          status: "countered",
-          counterCents: askingPrice,
-          respondedAt: new Date(),
-          message: `${p.name} için €${(askingPrice / 100 / 1_000_000).toFixed(1).replace(".", ",")}M istiyoruz.`,
-        })
-        .where(
-          and(eq(transferOffers.id, offer.id), eq(transferOffers.status, "pending")),
-        );
-      handled++;
+    if (amount >= askingPrice * 0.65) {
+      // Close enough to talk: name a price.
+      await answer({
+        status: "countered",
+        counterCents: askingPrice,
+        expiresAt: new Date(Date.now() + OFFER_TTL_MS),
+        message: counterReason(p, squad, askingPrice, context),
+      });
       continue;
     }
 
-    await reject(`${p.name} bu rakama satılık değil.`);
-    handled++;
+    await reject(refusalReason(p, squad, askingPrice));
   }
   return handled;
 }
@@ -1132,23 +1406,59 @@ async function respondToOffers(
 /** 7. Emergency cover so a club can always field eleven. */
 async function emergencyCover(club: Club, squad: DBPlayer[]): Promise<number> {
   const fit = squad.filter((p) => isAvailable(p));
-  if (fit.length >= 12) return 0;
+  const keepers = fit.filter((p) => p.position === "GK").length;
+  if (fit.length >= 12 && keepers > 0) return 0;
 
-  const pool = await db
-    .select()
-    .from(players)
-    .where(and(eq(players.leagueId, club.leagueId), isNull(players.clubId)))
-    .limit(20);
+  const pool = (
+    await db
+      .select({ player: players })
+      .from(players)
+      .leftJoin(
+        transferListings,
+        and(
+          eq(transferListings.playerId, players.id),
+          eq(transferListings.status, "active"),
+        ),
+      )
+      .where(
+        and(
+          eq(players.leagueId, club.leagueId),
+          isNull(players.clubId),
+          isNull(transferListings.id),
+        ),
+      )
+  )
+    .map((row) => row.player)
+    .filter((p) => isAvailable(p))
+    // These cost nothing, so they are stopgaps: the weakest who can stand in,
+    // never the best unattached player in the league for free.
+    .sort((a, b) => a.overall - b.overall);
+
+  const have = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+  for (const p of fit) have[p.position]++;
+  let count = fit.length;
   let signed = 0;
-  for (const p of pool) {
-    if (fit.length + signed >= 13) break;
-    // Emergency signings are free — a club must never be unable to play.
+  while (count < 13 || have.GK === 0) {
+    // Whichever line is shortest of a full team gets the next body.
+    const want = (["GK", "DEF", "MID", "FWD"] as const)
+      .filter((pos) => pool.some((p) => p.position === pos))
+      .sort((a, b) => have[a] / STARTERS[a] - have[b] / STARTERS[b])[0];
+    if (!want || (count >= 13 && want !== "GK")) break;
+    const [p] = pool.splice(pool.findIndex((x) => x.position === want), 1);
     const claimed = await db
       .update(players)
-      .set({ clubId: club.id, status: "active" })
+      .set({
+        clubId: club.id,
+        status: "active",
+        jerseyNumber: await freeJerseyNumber(club.id),
+      })
       .where(and(eq(players.id, p.id), isNull(players.clubId)))
       .returning();
-    if (claimed.length > 0) signed++;
+    if (claimed.length === 0) continue;
+    squad.push(claimed[0]);
+    have[want]++;
+    count++;
+    signed++;
   }
   return signed;
 }
@@ -1163,6 +1473,7 @@ export type AiTickResult = {
   offersHandled: number;
   emergency: number;
   emergencySales: number;
+  released: number;
   trained: number;
   hired: number;
   upgraded: number;
@@ -1223,11 +1534,16 @@ export async function runAiManagers(
     offersHandled: 0,
     emergency: 0,
     emergencySales: 0,
+    released: 0,
     trained: 0,
     hired: 0,
     upgraded: 0,
     sponsored: 0,
   };
+
+  // One picture of each league for the whole sweep; signings made during the
+  // sweep are written back into it so two bots do not chase the same man.
+  const views = new Map<string, LeagueView>();
 
   for (const club of managed) {
     // Idempotency: one full tick per club per day, so a retried cron does
@@ -1262,6 +1578,11 @@ export async function runAiManagers(
     // itself out, and a window that can trap a club in an unplayable state is
     // a rule that breaks the game rather than shaping it.
     const marketOpen = windowByLeague.get(club.leagueId)?.open ?? true;
+    let view = views.get(club.leagueId);
+    if (!view) {
+      view = await loadLeagueView(club.leagueId, now);
+      views.set(club.leagueId, view);
+    }
 
     result.emergency += await emergencyCover(club, squad);
     // respondToOffers accepts pending offers, and accepting is a complete
@@ -1273,17 +1594,17 @@ export async function runAiManagers(
     // Rejecting stays available while closed: that is unwinding a commitment,
     // like withdrawing a listing or a bid, and leaving offers unanswered would
     // only make them pile up.
-    result.offersHandled += await respondToOffers(club, squad, trait, marketOpen);
+    result.offersHandled += await respondToOffers(club, squad, trait, view, marketOpen);
     result.emergencySales += await emergencySales(club, squad, trait);
     if (marketOpen) {
-      result.listed += await listSurplus(club, squad, trait, rng);
-      result.listed += await listQualitySurplus(club, squad, trait, rng);
-      result.bidsPlaced += await bidOnAuctions(club, squad, trait, rng);
-    }
-    if (marketOpen) {
-      result.signed += await signFreeAgents(club, squad, trait);
-      result.bought += await buyFromMarket(club, squad, trait, rng);
-      result.offersSent += await sendOffers(club, squad, trait, rng);
+      await answerCounters(club, squad, trait, view);
+      result.released += await releaseSurplus(club, squad, trait, view);
+      result.listed += await listSurplus(club, squad, trait, rng, view);
+      result.listed += await listQualitySurplus(club, squad, trait, rng, view);
+      result.bidsPlaced += await bidOnAuctions(club, squad, trait, rng, view);
+      result.signed += await signFreeAgents(club, squad, trait, view);
+      result.bought += await buyFromMarket(club, squad, trait, rng, view);
+      result.offersSent += await sendOffers(club, squad, trait, rng, view);
     }
 
     const dev = await developClub(club, squad, trait, rng);
@@ -1307,8 +1628,10 @@ export async function runAiManagers(
     .set({ status: "expired" })
     .where(
       and(
-        eq(transferOffers.status, "pending"),
+        // A counter nobody answered dies too; it used to sit there for ever.
+        inArray(transferOffers.status, ["pending", "countered"]),
         lt(transferOffers.expiresAt, now),
+        ...(opts.leagueId ? [eq(transferOffers.leagueId, opts.leagueId)] : []),
       ),
     );
 

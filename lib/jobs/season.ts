@@ -30,6 +30,8 @@ import {
   type MarketResetResult,
 } from "./market-reset";
 import { matchKickoff } from "@/lib/match-time";
+import { TRAINABLE, type TrainableAttr } from "@/lib/attributes";
+import { playedRecently, summerChange } from "@/lib/progression";
 import { sortStandings } from "@/lib/standings";
 import { applyPromotionRelegation, PROMOTION_SLOTS } from "./promotion";
 
@@ -281,15 +283,6 @@ export async function rollSeasonIfDone(leagueId: string): Promise<{
     await db.insert(seasonHistory).values(historyRows).onConflictDoNothing();
   }
 
-  // Roll season totals into career totals before they are zeroed.
-  await db
-    .update(players)
-    .set({
-      careerGoals: sql`${players.careerGoals} + ${players.goalsSeason}`,
-      careerAssists: sql`${players.careerAssists} + ${players.assistsSeason}`,
-    })
-    .where(eq(players.leagueId, leagueId));
-
   // Reset club season stats
   for (const c of clubRows) {
     await db
@@ -338,28 +331,34 @@ export async function rollSeasonIfDone(leagueId: string): Promise<{
       continue;
     }
 
-    // Veterans lose 1 overall with some probability; 34+ almost certainly.
-    let ovrDelta = 0;
-    if (newAge >= 34) ovrDelta = Math.random() < 0.7 ? -1 : 0;
-    else if (newAge >= 32) ovrDelta = Math.random() < 0.35 ? -1 : 0;
-    else if (newAge >= 30) ovrDelta = Math.random() < 0.15 ? -1 : 0;
-    // Potential also drops for older players (can never grow beyond potential)
+    /*
+      A summer older. Lads who are still short of their ceiling fill out on
+      their own, further if they were playing; from thirty the legs go first
+      and the rating follows. Both move the attributes, not only the headline:
+      the match reads the attributes, so a veteran whose number dropped while
+      his pace stayed put was no worse on the pitch.
+    */
+    const summer = summerChange({ ...p, age: newAge }, playedRecently(p.lastRatings));
+    const newOvr = Math.max(46, Math.min(99, p.overall + summer.overall));
     let potDelta = 0;
     if (newAge >= 30) potDelta = Math.random() < 0.4 ? -1 : 0;
-    const newOvr = Math.max(50, p.overall + ovrDelta);
     const newPot = Math.max(newOvr, p.potential + potDelta);
+    const attrs = Object.fromEntries(
+      TRAINABLE.map((k) => [k, Math.max(20, Math.min(99, p[k] + (summer.attrs[k] ?? 0)))]),
+    ) as Record<TrainableAttr, number>;
 
     // Re-price the player against what he has become. Nothing else in the
     // game ever updated market value after the row was inserted, so a
     // youngster who trained from 60 to 85 stayed priced as a 60 forever and
     // a decayed veteran still cost his prime fee.
-    const newValue = marketValueCents(newOvr, newPot, newAge);
+    const newValue = marketValueCents(newOvr, newPot, newAge, p.position);
     await db
       .update(players)
       .set({
         age: newAge,
         overall: newOvr,
         potential: newPot,
+        ...attrs,
         marketValueCents: newValue,
         // No contract to tick down and nobody to lose for free. A player
         // stays where he is until somebody buys him; the only way a squad

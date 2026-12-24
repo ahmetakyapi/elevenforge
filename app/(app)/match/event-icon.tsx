@@ -1,4 +1,5 @@
 import {
+  Ban,
   Bandage,
   CirclePlay,
   Flag,
@@ -46,6 +47,8 @@ export function EventIcon({ e, size = 16 }: { e: MatchEvent; size?: number }) {
       return <Flag {...p} />;
     case "duel":
       return <Swords {...p} />;
+    case "var":
+      return <Ban {...p} />;
     case "sub":
       return <Replace {...p} />;
     case "injury":

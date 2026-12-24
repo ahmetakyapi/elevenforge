@@ -28,6 +28,10 @@
  * different every time.
  */
 
+/** Pozisyonun nasıl geldiği; anlatımı da sahadaki çizgisi de buna göre. */
+export type ShotOrigin =
+  | "open" | "counter" | "corner" | "cross" | "solo" | "long" | "freekick" | "penalty";
+
 type GoalCtx = {
   scorer: string;
   assister?: string;
@@ -38,13 +42,12 @@ type GoalCtx = {
   runningAway: number;
   derby: boolean;
   /** How the move arrived: shapes the build-up sentence. */
-  origin: "open" | "counter" | "corner" | "cross" | "solo" | "long";
+  origin: ShotOrigin;
   /** Scoreline state after this goal, from the scorer's side. */
   state: "opened" | "equalised" | "ahead" | "extended" | "consolation";
 };
 
-type CardCtx = { player: string; minute: number; kind: "yellow" | "red" };
-type ChanceCtx = { player: string; assister?: string; clubName: string };
+type CardCtx = { player: string; minute: number; kind: "yellow" | "second" | "red" };
 type SaveCtx = { player: string; keeper: string };
 type PlainCtx = { player: string; clubName: string };
 
@@ -69,7 +72,7 @@ const BUILDUP: Record<GoalCtx["origin"], readonly string[]> = {
   ],
   counter: [
     "Top orta sahada kapıldı, kontra başladı.",
-    "Rakip hücumda kalmıştı — dört kişilik hızlı çıkış.",
+    "Rakip hücumda kalmıştı, dört kişilik hızlı çıkış.",
     "Tek pasla savunmanın arkası bulundu.",
     "Kaptığı gibi ileri: savunma dönemedi bile.",
   ],
@@ -93,18 +96,38 @@ const BUILDUP: Record<GoalCtx["origin"], readonly string[]> = {
     "Tek dokunuşla ikili mücadeleyi kazandı.",
     "Uzun top savunmanın arasından sekti.",
   ],
+  freekick: [
+    "Ceza sahasının önünde serbest vuruş var.",
+    "Tehlikeli yerden serbest vuruş, baraj kuruldu.",
+  ],
+  penalty: [
+    "Ceza sahasında temas var, hakem beyaz noktayı gösterdi.",
+    "Hakem ekrana gitti ve kararını verdi: penaltı.",
+  ],
 };
+
+const FINISH_FREEKICK: readonly string[] = [
+  "{scorer} barajın üstünden aşırdı, kaleci bakakaldı.",
+  "{scorer} topu barajın yanından köşeye astı.",
+  "{scorer} sert vurdu, top kalecinin elinden kayıp içeri girdi.",
+];
+
+const FINISH_PENALTY: readonly string[] = [
+  "{scorer} kaleciyi ters köşeye yatırdı.",
+  "{scorer} beklemeden vurdu, top yan ağlarda.",
+  "{scorer} ortaya sert vurdu, kaleci köşeye uçmuştu.",
+];
 
 const FINISH_ASSISTED: readonly string[] = [
   "{assister} son pası verdi, {scorer} tek dokunuşla bitirdi.",
   "{assister} gördü, {scorer} boş bıraktığı köşeye gönderdi.",
   "Pas {assister}, gol {scorer}. Kaleci hamle bile yapamadı.",
   "{assister} çevirdi, {scorer} önüne geleni ağlara yolladı.",
-  "{scorer}, {assister} sayesinde kolay olanı yaptı — ağlar havalandı.",
+  "{scorer}, {assister} sayesinde kolay olanı yaptı, ağlar havalandı.",
 ];
 
 const FINISH_SOLO: readonly string[] = [
-  "{scorer} vurdu — direğin dibine.",
+  "{scorer} vurdu, direğin dibine.",
   "{scorer} sağ ayağının içiyle köşeye bıraktı.",
   "{scorer} kaleciyle karşı karşıya kaldı ve soğukkanlı bitirdi.",
   "{scorer} ceza sahası dışından denedi, top üst köşeye gitti.",
@@ -119,7 +142,7 @@ const AFTERMATH: Record<GoalCtx["state"], readonly string[]> = {
   ],
   equalised: [
     "Beraberlik golü. Maç yeniden başlıyor: {runningHome}-{runningAway}.",
-    "Skor eşitlendi — {runningHome}-{runningAway}. Şimdi her şey yeniden mümkün.",
+    "Skor eşitlendi, {runningHome}-{runningAway}. Şimdi her şey yeniden mümkün.",
   ],
   ahead: [
     "{scoringClubName} öne geçti: {runningHome}-{runningAway}.",
@@ -130,7 +153,7 @@ const AFTERMATH: Record<GoalCtx["state"], readonly string[]> = {
     "{concedingClubName} için işler zorlaşıyor. {runningHome}-{runningAway}.",
   ],
   consolation: [
-    "Farkı bire indiremeseler de bir umut: {runningHome}-{runningAway}.",
+    "Umutlandılar: {runningHome}-{runningAway}.",
     "En azından skoru yumuşattılar. {runningHome}-{runningAway}.",
   ],
 };
@@ -138,28 +161,20 @@ const AFTERMATH: Record<GoalCtx["state"], readonly string[]> = {
 const LATE_GOAL: readonly string[] = [
   "Ve bunu telafi edecek zaman kalmadı.",
   "Son dakikalarda gelen gol her şeyi değiştirir.",
-  "Saat 85'i geçmişti — ağır bir darbe.",
+  "Saat 85'i geçmişti, ağır bir darbe.",
 ];
 
 const DERBY_NOTE: readonly string[] = [
   "Derbide bu golün ağırlığı başka.",
-  "Tribün ayakta — derbi golü.",
+  "Tribün ayakta, derbi golü.",
   "Bu skor bu şehirde uzun süre konuşulur.",
 ];
 
 // ─── Everything between the goals ───────────────────────────────────────
 
-const CHANCE: readonly string[] = [
-  "{player} iyi bir pozisyona girdi ama son vuruşta acele etti.",
-  "{clubName} ceza sahasına girdi, {player} vurdu — savunmadan döndü.",
-  "{player} boşluğu buldu; müdahale son anda geldi.",
-  "{clubName} sağ kanattan geldi, ortada {player} yetişemedi.",
-  "{player} kafayı vurdu, top savunmaya çarpıp kornere gitti.",
-];
-
 const SAVE: readonly string[] = [
   "{player} vurdu, {keeper} çeldi. İyi refleks.",
-  "{keeper} tam köşeye giden topu son anda kurtardı — {player} başını tuttu.",
+  "{keeper} tam köşeye giden topu son anda kurtardı, {player} başını tuttu.",
   "{player} çok iyi vurdu ama {keeper} oradaydı.",
   "Ceza sahası dışından {player}; {keeper} yumrukladı.",
   "{keeper} bu maçta ekmeğini yiyor: {player} yine geçemedi.",
@@ -167,14 +182,14 @@ const SAVE: readonly string[] = [
 
 const MISS: readonly string[] = [
   "{player} vurdu, top az farkla dışarı.",
-  "{player} kaleyi bulamadı — üstten auta.",
+  "{player} kaleyi bulamadı, üstten auta.",
   "Pozisyon {player} için biçilmiş kaftandı ama top direğin yanından geçti.",
   "{player} denedi, isabet yok.",
 ];
 
 const CORNER: readonly string[] = [
   "{clubName} korner kazandı, herkes ceza sahasına yürüyor.",
-  "Köşe vuruşu {clubName} lehine — savunma yerini alıyor.",
+  "Köşe vuruşu {clubName} lehine, savunma yerini alıyor.",
   "Yeni bir korner. {clubName} baskıyı sürdürüyor.",
 ];
 
@@ -187,7 +202,7 @@ const DUEL: readonly string[] = [
 
 const INJURY: readonly string[] = [
   "{player} yerde kaldı. Sağlık ekibi içeri girdi.",
-  "{player} bacağını tutuyor — bu iyi görünmüyor.",
+  "{player} bacağını tutuyor, bu iyi görünmüyor.",
   "Oyun durdu: {player} devam edemeyecek gibi.",
 ];
 
@@ -195,11 +210,42 @@ const CARD_YELLOW: readonly string[] = [
   "{player} geç müdahale etti, hakem sarı kartı gösterdi.",
   "Hakem {player} ile konuştu ve sarıyı çıkardı.",
   "İtiraz {player} için sarı kartla sonuçlandı.",
-  "Taktik faul — {player} kartını gördü.",
+  "Taktik faul, {player} kartını gördü.",
+];
+
+const CARD_SECOND: readonly string[] = [
+  "İkinci sarıdan kırmızı. {player} oyundan atıldı.",
+  "{player} kartlı olduğunu unuttu: ikinci sarı ve kırmızı.",
+];
+
+const WOODWORK: readonly string[] = [
+  "{player} vurdu, top direkten döndü.",
+  "{player} üst direği dövdü. Kaleci sadece baktı.",
+];
+
+const BLOCKED: readonly string[] = [
+  "{player} vurdu, savunma araya girdi.",
+  "{player} şutunu çekti ama top savunmaya çarptı.",
+  "{clubName} ceza sahasına girdi, {player} vurdu, savunmadan döndü.",
+  "{player} boşluğu buldu; müdahale son anda geldi.",
+];
+
+const PENALTY_SAVED: readonly string[] = [
+  "Penaltı. {player} vurdu, {keeper} doğru köşeyi buldu ve kurtardı!",
+  "Penaltı kaçtı: {keeper}, {player} karşısında kazandı.",
+];
+
+const PENALTY_MISSED: readonly string[] = [
+  "Penaltı. {player} topu dışarı gönderdi, inanılır gibi değil.",
+  "{player} penaltıda direği dövdü.",
+];
+
+const VAR_OFFSIDE: readonly string[] = [
+  "{player} topu ağlara gönderdi ama VAR ofsayt dedi. Gol iptal.",
+  "Sevinç yarıda kaldı: {player} ofsayttaydı, gol sayılmadı.",
 ];
 
 const CARD_RED: readonly string[] = [
-  "İkinci sarıdan kırmızı. {player} oyundan atıldı.",
   "Ağır bir müdahaleydi, {player} direkt kırmızı gördü. Bir eksikle devam.",
   "Hakem tereddüt etmedi: {player} için oyun bitti.",
 ];
@@ -211,7 +257,7 @@ const CARD_RED: readonly string[] = [
 const ANALYSIS_DOMINANT: readonly string[] = [
   "{clubName} oyunu tamamen eline aldı; rakip yarı sahadan çıkamıyor.",
   "Top {clubName} ayağında dolaşıyor, rakip bloğunu geriye çekti.",
-  "{clubName} baskısı meyvesini vermek üzere — pozisyonlar üst üste geliyor.",
+  "{clubName} baskısı meyvesini vermek üzere, pozisyonlar üst üste geliyor.",
 ];
 
 const ANALYSIS_TIGHT: readonly string[] = [
@@ -221,7 +267,7 @@ const ANALYSIS_TIGHT: readonly string[] = [
 ];
 
 const ANALYSIS_OPEN: readonly string[] = [
-  "Maç açıldı — iki takım da karşılıklı atağa çıkıyor.",
+  "Maç açıldı, iki takım da karşılıklı atağa çıkıyor.",
   "Savunmalar yorgun, oyun bir uçtan bir uca akıyor.",
 ];
 
@@ -247,13 +293,19 @@ export const buildCommentary = {
       : ctx.crowd >= 75
         ? "Tribünler dolu, zemin iyi durumda."
         : "Sakin bir başlangıç atmosferi.";
-    return `Maç başladı. ${ctx.homeClubName} sahasında ${ctx.awayClubName} ile karşı karşıya. Hakem ${ctx.referee} — ${refNote} ${atmosphere}`;
+    return `Maç başladı. ${ctx.homeClubName} sahasında ${ctx.awayClubName} ile karşı karşıya. Hakem ${ctx.referee}. ${refNote} ${atmosphere}`;
   },
 
   goal(ctx: GoalCtx, rng: () => number): string {
     const buildUp = pick(BUILDUP[ctx.origin], rng);
     const finish = format(
-      ctx.assister ? pick(FINISH_ASSISTED, rng) : pick(FINISH_SOLO, rng),
+      ctx.origin === "penalty"
+        ? pick(FINISH_PENALTY, rng)
+        : ctx.origin === "freekick"
+          ? pick(FINISH_FREEKICK, rng)
+          : ctx.assister
+            ? pick(FINISH_ASSISTED, rng)
+            : pick(FINISH_SOLO, rng),
       ctx,
     );
     const aftermath = format(pick(AFTERMATH[ctx.state], rng), ctx);
@@ -265,17 +317,23 @@ export const buildCommentary = {
     return [buildUp, finish, aftermath, ...extras].join(" ");
   },
 
-  chance: (ctx: ChanceCtx, rng: () => number) => format(pick(CHANCE, rng), ctx),
+  chance: (ctx: PlainCtx, rng: () => number) => format(pick(BLOCKED, rng), ctx),
+  woodwork: (ctx: PlainCtx, rng: () => number) => format(pick(WOODWORK, rng), ctx),
+  penaltySaved: (ctx: SaveCtx, rng: () => number) => format(pick(PENALTY_SAVED, rng), ctx),
+  penaltyMissed: (ctx: PlainCtx, rng: () => number) => format(pick(PENALTY_MISSED, rng), ctx),
+  offside: (ctx: PlainCtx, rng: () => number) => format(pick(VAR_OFFSIDE, rng), ctx),
   save: (ctx: SaveCtx, rng: () => number) => format(pick(SAVE, rng), ctx),
-  miss: (ctx: ChanceCtx, rng: () => number) => format(pick(MISS, rng), ctx),
+  miss: (ctx: PlainCtx, rng: () => number) => format(pick(MISS, rng), ctx),
   corner: (ctx: { clubName: string }, rng: () => number) =>
     format(pick(CORNER, rng), ctx),
   duel: (ctx: PlainCtx, rng: () => number) => format(pick(DUEL, rng), ctx),
-  injury: (ctx: { player: string }, rng: () => number) =>
-    format(pick(INJURY, rng), ctx),
+  injury: (ctx: { player: string; name: string; days: number }, rng: () => number) =>
+    `${format(pick(INJURY, rng), ctx)} İlk teşhis ${ctx.name}, yaklaşık ${ctx.days} gün yok.`,
 
   card(ctx: CardCtx, rng: () => number): string {
-    const tpl = ctx.kind === "red" ? pick(CARD_RED, rng) : pick(CARD_YELLOW, rng);
+    const pool =
+      ctx.kind === "red" ? CARD_RED : ctx.kind === "second" ? CARD_SECOND : CARD_YELLOW;
+    const tpl = pick(pool, rng);
     return format(tpl, ctx);
   },
 
@@ -304,7 +362,7 @@ export const buildCommentary = {
           ? "Golsüz bir ilk yarı geride kaldı."
           : "İlk yarı beraberlikle kapandı."
         : "İlk yarının kazananı belli.";
-    return `Devre arası. ${state} ${ctx.homeClubName} ${ctx.home} — ${ctx.away} ${ctx.awayClubName}.`;
+    return `Devre arası. ${state} ${ctx.homeClubName} ${ctx.home}-${ctx.away} ${ctx.awayClubName}.`;
   },
 
   fullTime(ctx: {
@@ -319,6 +377,6 @@ export const buildCommentary = {
         : Math.abs(ctx.home - ctx.away) >= 3
           ? "Tek taraflı bir maçtı."
           : "Kazanan farkı korumayı bildi.";
-    return `Maç bitti. ${ctx.homeClubName} ${ctx.home} — ${ctx.away} ${ctx.awayClubName}. ${verdict}`;
+    return `Maç bitti. ${ctx.homeClubName} ${ctx.home}-${ctx.away} ${ctx.awayClubName}. ${verdict}`;
   },
 };

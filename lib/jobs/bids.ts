@@ -32,6 +32,11 @@ import {
   transferListings,
 } from "@/lib/schema";
 import { creditClub, debitClub } from "@/lib/money";
+import {
+  closeDealsForPlayer,
+  freeJerseyNumber,
+  settledStatus,
+} from "@/lib/transfer-move";
 
 export type BidResolutionResult = {
   auctionsClosed: number;
@@ -39,19 +44,6 @@ export type BidResolutionResult = {
   unsold: number;
   bidsSettled: number;
 };
-
-/** Lowest free shirt number in a squad, so a signing never collides. */
-async function nextFreeJersey(clubId: string): Promise<number | null> {
-  const squad = await db
-    .select({ num: players.jerseyNumber })
-    .from(players)
-    .where(eq(players.clubId, clubId));
-  const taken = new Set(
-    squad.map((p) => p.num).filter((n): n is number => typeof n === "number"),
-  );
-  for (let n = 1; n <= 99; n++) if (!taken.has(n)) return n;
-  return null;
-}
 
 /**
  * Mark every still-active bid on a listing as `status`, except one.
@@ -147,7 +139,7 @@ export async function resolveTransferBids(
         .where(eq(transferListings.id, listing.id));
       await db
         .update(players)
-        .set({ status: "active" })
+        .set({ status: settledStatus() })
         .where(
           and(eq(players.id, listing.playerId), eq(players.status, "listed")),
         );
@@ -178,13 +170,13 @@ export async function resolveTransferBids(
         continue;
       }
 
-      const jersey = await nextFreeJersey(bid.bidderClubId);
+      const jersey = await freeJerseyNumber(bid.bidderClubId);
       const moved = await db
         .update(players)
         .set({
           clubId: bid.bidderClubId,
-          status: "active",
-          jerseyNumber: jersey ?? player.jerseyNumber,
+          status: settledStatus(),
+          jerseyNumber: jersey,
         })
         .where(
           and(
@@ -210,7 +202,7 @@ export async function resolveTransferBids(
           .where(eq(transferListings.id, listing.id));
         await db
           .update(players)
-          .set({ status: "active" })
+          .set({ status: settledStatus() })
           .where(and(eq(players.id, player.id), eq(players.status, "listed")));
         result.unsold++;
         settledThisListing = true;
@@ -248,10 +240,14 @@ export async function resolveTransferBids(
         clubId: bid.bidderClubId,
         eventType: "transfer",
         text:
-          `${player.name}, ${bids.length} kulübün yarıştığı açık artırmayı ` +
-          `€${(Number(bid.amountCents) / 100 / 1_000_000).toFixed(1).replace(".", ",")}M ile ` +
-          `${buyer?.name ?? "yeni kulübü"} kazandı.`,
+          (bids.length > 1
+            ? `${buyer?.name ?? "Bir kulüp"}, ${bids.length} kulübün yarıştığı açık artırmada `
+            : `${buyer?.name ?? "Bir kulüp"}, açık artırmada `) +
+          `${player.name} transferini bitirdi ` +
+          `(€${(Number(bid.amountCents) / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
       });
+
+      await closeDealsForPlayer(player.id);
 
       result.awarded++;
       break;
@@ -274,7 +270,7 @@ export async function resolveTransferBids(
         .where(eq(transferListings.id, listing.id));
       await db
         .update(players)
-        .set({ status: "active" })
+        .set({ status: settledStatus() })
         .where(and(eq(players.id, player.id), eq(players.status, "listed")));
       result.unsold++;
     }

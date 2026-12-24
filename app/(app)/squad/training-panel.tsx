@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { Check, CircleAlert, Dumbbell, Handshake, Target } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
-import { ATTR_LABEL, PRIMARY_ATTR, TRAINABLE, type TrainableAttr } from "@/lib/attributes";
+import { ATTR_LABEL, overallShare, primaryAttr, TRAINABLE, type TrainableAttr } from "@/lib/attributes";
 import { weeklyGain } from "@/lib/progression";
 import type { FriendlyAllowance } from "@/lib/queries/friendlies";
 import type { Player } from "@/types";
@@ -18,6 +18,12 @@ type Club = { trainingLevel: number; coachTier: number };
 /** Antrenman işinin attığı zarla aynı hesap; haftalık puan olarak. */
 const gainOf = (p: Player, club: Club) =>
   weeklyGain({ age: p.age, overall: p.ovr, potential: p.pot, morale: p.mor ?? 3, fitness: p.fit ?? 90 }, club);
+
+/** Bu alanda çalışmak genel gücü ne sıklıkla artırır, seçeneğin yanında. */
+const shareNote = (p: Player, a: TrainableAttr) => {
+  const share = overallShare(p.role, p.pos, a);
+  return share >= 0.95 ? " (gücü artırır)" : share >= 0.3 ? " (gücü bazen artırır)" : "";
+};
 
 /** Kaleciye şut, saha oyuncusuna kalecilik çalıştırmanın anlamı yok. */
 const focusOptions = (p: Player) =>
@@ -121,11 +127,11 @@ export function TrainingRows({
                     className="input"
                     aria-label={`${p.n} hangi alanda çalışsın`}
                     disabled={pending}
-                    value={p.trainingFocus ?? PRIMARY_ATTR[p.pos]}
+                    value={p.trainingFocus ?? primaryAttr(p.role, p.pos)}
                     onChange={(e) => focus(p, e.target.value as TrainableAttr)}
                   >
                     {focusOptions(p).map((a) => (
-                      <option key={a} value={a}>{ATTR_LABEL[a]}{a === PRIMARY_ATTR[p.pos] ? " (gücü artırır)" : ""}</option>
+                      <option key={a} value={a}>{ATTR_LABEL[a]}{shareNote(p, a)}</option>
                     ))}
                   </select>
                 )}

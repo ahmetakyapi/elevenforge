@@ -99,7 +99,7 @@ export default function SquadUi({ squad, club }: { squad: Player[]; club: KitClu
                     <Shirt club={club} number={p.num} size={38} keeper={p.pos === "GK"} />
                     <span>
                       <b>{p.n}</b>
-                      <small>{roleName(p.role)}<StatusMark status={p.status} /></small>
+                      <small>{roleName(p.role)}<StatusMark player={p} /></small>
                     </span>
                   </span>
                   <span>{p.age}</span>

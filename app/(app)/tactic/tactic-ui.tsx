@@ -10,9 +10,10 @@ import { roleName, roleNames } from "@/lib/role-names";
 import type { Formation, Player } from "@/types";
 import { Dialog } from "../dashboard/dialog";
 import { TACTIC_DIALS, TACTIC_KEYS, TACTIC_STYLES, type TacticDial, type TacticKey } from "@/lib/tactics";
+import { familiarity } from "@/lib/formations";
 import { teamPower, type PowerPlayer } from "@/lib/engine/power";
 import { loadTacticPreset, saveSubPlan, saveTacticPreset, type TacticPreset } from "./actions";
-import { assignStarters, FORMATION_KEYS, FORMATIONS, slotScore, startersFromSaved } from "./formations";
+import { assignStarters, FORMATION_KEYS, FORMATIONS, rated, ratingAt, slotScore, startersFromSaved } from "./formations";
 import { saveLineup } from "./lineup-actions";
 import { filledSubs, SubPlan, threeSubs, type Sub } from "./sub-plan";
 import s from "./tactic.module.css";
@@ -105,7 +106,7 @@ export default function TacticUi({ club, squad, initial, presets, subPlan, saved
   const power = useMemo(() => powerOf(starters, dials, formation), [starters, dials, formation]);
   const [touched, setTouched] = useState<TacticKey | null>(null);
   const touchedDial = TACTIC_DIALS.find((d) => d.key === touched);
-  const benchView = slotRole ? [...bench].sort((a, b) => slotScore(b, slotRole) - slotScore(a, slotRole)) : bench;
+  const benchView = slotRole ? [...bench].sort((a, b) => ratingAt(b, slotRole) - ratingAt(a, slotRole)) : bench;
   const outOfPlace = starters.filter((p, i) => p && slotScore(p, slots[i].r) < 2).length;
 
   const changeFormation = (next: Formation) => {
@@ -183,7 +184,7 @@ export default function TacticUi({ club, squad, initial, presets, subPlan, saved
       const plan = filledSubs(subs);
       const res = await saveTacticPreset({ slot: preset, formation, ...dials });
       const lineup = await saveLineup({
-        xi: xi.filter((id): id is string => !!id),
+        xi: xi.map((id) => id ?? ""),
         bench: bench.map(idOf).slice(0, 9),
       });
       const sub = subsDirty ? await saveSubPlan({ subs: plan }) : { ok: true as const };
@@ -293,7 +294,7 @@ export default function TacticUi({ club, squad, initial, presets, subPlan, saved
                 <ul className={s.benchList}>
                   {benchView.map((p) => {
                     const id = idOf(p);
-                                        return (
+                    return (
                       <li key={id}>
                         <button
                           type="button"
@@ -306,9 +307,10 @@ export default function TacticUi({ club, squad, initial, presets, subPlan, saved
                           <Shirt club={club} number={p.num} size={38} keeper={p.pos === "GK"} />
                           <span>
                             <b>{p.n}</b>
-                            <small>{roleNames(p.role, p.secondaryRoles)}</small>
+                            <small>{(p.fit ?? 100) < 75 ? `Yorgun, kondisyonu ${p.fit}` : roleNames(p.role, p.secondaryRoles)}</small>
                           </span>
-                          <strong>{p.ovr}</strong>
+                          {/* Bir yer seçiliyken: genel gücü değil, orada kaç ettiği. */}
+                          <strong>{slotRole ? ratingAt(p, slotRole) : p.ovr}</strong>
                         </button>
                       </li>
                     );
@@ -436,7 +438,7 @@ function PitchPlayer({ player, role, club }: { player: Player | null; role: stri
       </span>
       <span className={s.plate} title={player.n}>
         <strong><PitchName name={player.n} /></strong>
-        <small>{player.ovr}</small>
+        <small>{slotScore(player, role) < 2 ? ratingAt(player, role) : player.ovr}</small>
       </span>
     </>
   );
@@ -508,21 +510,12 @@ function DialControl({ dial, value, onChange }: { dial: TacticDial; value: numbe
  * kendi modeli (lib/engine/power.ts). Ev avantajı sıfır: kurulumun kendi gücü.
  */
 function powerOf(starters: Array<Player | null>, dials: Record<TacticKey, number>, formation: Formation) {
-  const eleven: PowerPlayer[] = starters
-    .filter((p): p is Player => !!p)
-    .map((p) => ({
-      position: p.pos,
-      role: p.role,
-      pace: p.pace ?? p.ovr,
-      shooting: p.shooting ?? p.ovr,
-      passing: p.passing ?? p.ovr,
-      defending: p.defending ?? p.ovr,
-      physical: p.physical ?? p.ovr,
-      goalkeeping: p.goalkeeping ?? (p.pos === "GK" ? p.ovr : 30),
-      overall: p.ovr,
-      morale: p.mor ?? 3,
-      fitness: p.fit ?? 90,
-    }));
+  const eleven: PowerPlayer[] = starters.flatMap((p, i) => {
+    if (!p) return [];
+    const role = FORMATIONS[formation][i].r;
+    const r = rated(p);
+    return [{ ...r, role, familiarity: familiarity(r, role), morale: p.mor ?? 3 }];
+  });
   return teamPower(eleven, { formation, ...dials }, 0);
 }
 

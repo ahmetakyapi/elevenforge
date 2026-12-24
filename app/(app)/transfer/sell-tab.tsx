@@ -61,11 +61,13 @@ function SellRow({
   const [error, setError] = useState<string>();
   // One decimal, not whole millions: a €400K player rounded to €0M and the
   // server refused the listing every time.
-  const [asking, setAsking] = useState(String(Math.max(0.1, Math.round(p.marketValueEur / 100_000) / 10)));
+  const [asking, setAsking] = useState(
+    String(Math.max(0.1, Math.round(p.marketValueEur / 100_000) / 10)).replace(".", ","),
+  );
   const [pending, startTransition] = useTransition();
   const toast = useToast();
 
-  const priceEur = Math.round(Number(asking) * 1_000_000);
+  const priceEur = Math.round(Number(asking.replace(",", ".")) * 1_000_000);
   const ratio = p.marketValueEur > 0 ? priceEur / p.marketValueEur : 1;
   // A rounded price may sit a hair outside the band; the server has the last word.
   const inBand = ratio >= MIN_LISTING_MULTIPLIER - 0.01 && ratio <= MAX_LISTING_MULTIPLIER + 0.01;
@@ -136,6 +138,7 @@ function SellRow({
         >
           <form
             className={s.form}
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
               list();
@@ -144,10 +147,7 @@ function SellRow({
             <label className={s.money}>
               €
               <input
-                type="number"
                 inputMode="decimal"
-                min={0.1}
-                step={0.1}
                 value={asking}
                 autoFocus
                 aria-label="İstediğin fiyat, milyon euro"
@@ -169,6 +169,11 @@ function SellRow({
                     ? "Tam değerinde"
                     : `Değerinin %${Math.abs(pct)} ${pct > 0 ? "üstünde" : "altında"}`)}
             </p>
+            {p.recentCostEur !== null && (
+              <p className={s.formNote}>
+                Yeni transferin. Bot kulüpler ona şimdilik senin verdiğin {fmtEUR(p.recentCostEur)} üstünde para vermez.
+              </p>
+            )}
             <div className={s.formEnd}>
               <button type="submit" className="btn btn-primary" disabled={pending || !inBand}>
                 {pending ? "Bekle…" : "Satışa Çıkar"}

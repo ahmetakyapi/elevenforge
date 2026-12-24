@@ -24,6 +24,7 @@
 .side { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 8px; font-size: 15px; font-weight: 600; }
 .side span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.side small { flex: none; font-size: 13px; font-weight: 500; color: var(--muted); }
 .side i { width: 21px; }
 .side[data-lost], .side:has(i) { font-weight: 500; color: var(--muted); }
 .side[data-lost] b { font-weight: 500; }

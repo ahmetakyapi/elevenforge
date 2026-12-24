@@ -180,6 +180,7 @@ export async function playFriendly(playerId: string) {
               nextOverall,
               Math.max(row.potential, nextOverall),
               row.age,
+              row.position,
             ),
           }
         : {}),

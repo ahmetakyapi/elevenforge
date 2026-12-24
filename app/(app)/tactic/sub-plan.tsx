@@ -36,7 +36,7 @@ export function SubPlan({
   return (
     <div className={s.plan}>
       <p data-warn={half || undefined}>
-        {half ? "Yarım kalan değişiklik kaydedilmez, hem çıkanı hem gireni seç." : "Dakika gelince değişiklik kendiliğinden yapılır."}
+        {half ? "Yarım kalan değişiklik kaydedilmez, hem çıkanı hem gireni seç." : "Dakika gelince yapılır. Plan yazmazsan yedek kulübesi yorulanı kendisi değiştirir."}
       </p>
       <ol>
         {subs.map((sub, i) => (

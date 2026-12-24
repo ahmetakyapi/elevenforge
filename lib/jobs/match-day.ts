@@ -7,63 +7,15 @@ import { db } from "@/lib/db";
 import { clubs, fixtures, leagues, players } from "@/lib/schema";
 import { applyMatchResult } from "@/lib/engine/apply-match";
 import { simulateMatch, type TacticInput } from "@/lib/engine/match";
+import { seedFromId } from "@/lib/engine/referees";
+import { parseSubPlan } from "@/lib/sub-plan";
+import { physioTier } from "@/lib/staff";
 import { tacticsFrom } from "@/lib/tactics";
+import { slotsOf } from "@/lib/formations";
 import { parseLineup, resolveLineup } from "@/lib/lineup";
 import { rollSeasonIfDone } from "./season";
 import { runCupRound } from "./cup";
 import { dispatchMatchPush } from "@/lib/push-dispatch";
-
-/**
- * Derive a stable 32-bit unsigned seed from a fixture UUID. Same fixture →
- * same simulation, regardless of when or how many times we run it. Prevents
- * "refresh-to-reroll" exploits and makes test runs reproducible.
- */
-function seedFromFixtureId(fixtureId: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < fixtureId.length; i++) {
-    h ^= fixtureId.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h;
-}
-
-/** Parse a club's saved sub plan from JSON; bad JSON → empty. */
-function parseSubPlan(
-  json: string,
-): Array<{ minute: number; outId: string; inId: string }> {
-  try {
-    const arr = JSON.parse(json) as Array<{
-      minute: number;
-      outId: string;
-      inId: string;
-    }>;
-    if (!Array.isArray(arr)) return [];
-    return arr
-      .filter(
-        (s) =>
-          typeof s?.minute === "number" &&
-          typeof s.outId === "string" &&
-          typeof s.inId === "string",
-      )
-      .slice(0, 3);
-  } catch {
-    return [];
-  }
-}
-
-/** Pull the physio tier (0-3) out of the club's staff JSON. */
-function physioTierFromStaff(staffJson: string | null): number {
-  if (!staffJson) return 0;
-  try {
-    const raw = JSON.parse(staffJson) as { physio?: { id: string } };
-    if (!raw.physio) return 0;
-    const id = raw.physio.id;
-    if (id.startsWith("ph-bronze")) return 1;
-    if (id.startsWith("ph-silver")) return 2;
-    if (id.startsWith("ph-gold")) return 3;
-  } catch {}
-  return 0;
-}
 
 export async function runMatchDay(opts: {
   leagueId?: string;
@@ -142,9 +94,9 @@ export async function runMatchDay(opts: {
 
       // Deterministic seed: stored on the fixture row at first sim and
       // reused thereafter. Replays produce identical scorelines.
-      const seed = fx.rngSeed ?? seedFromFixtureId(fx.id);
-      const homePhysioTier = physioTierFromStaff(home.staffJson);
-      const awayPhysioTier = physioTierFromStaff(away.staffJson);
+      const seed = fx.rngSeed ?? seedFromId(fx.id);
+      const homePhysioTier = physioTier(home.staffJson);
+      const awayPhysioTier = physioTier(away.staffJson);
       const homeSubPlan = parseSubPlan(home.subPlanJson);
       const awaySubPlan = parseSubPlan(away.subPlanJson);
       // The managers' saved team sheets — this is what makes arranging a
@@ -191,22 +143,25 @@ export async function runMatchDay(opts: {
       // result is applied (fitness, morale, cards), so without this the
       // match page can only guess at the eleven that took the field.
       const snapshot = (list: typeof homeSquad) =>
-        list.map((p) => ({
-          id: p.id,
-          name: p.name,
-          role: p.role,
-          pos: p.position,
-          ovr: p.overall,
-        }));
+        list.map((p) => ({ id: p.id, name: p.name, role: p.role, pos: p.position, ovr: p.overall, num: p.jerseyNumber }));
+      // Each starter with the slot he stood in, so the page can draw the
+      // pitch as it was rather than guess it from his papers.
+      const eleven = (side: typeof homeResolved, formation: string) =>
+        slotsOf(formation).flatMap((slot, i) => {
+          const p = side.slots[i];
+          return p ? [{ ...snapshot([p])[0], at: slot.r, x: slot.x, y: slot.y }] : [];
+        });
       await db
         .update(fixtures)
         .set({
           rngSeed: seed,
           lineupsJson: JSON.stringify({
-            home: snapshot(homeResolved.starters),
-            away: snapshot(awayResolved.starters),
+            home: eleven(homeResolved, homeTactics.formation),
+            away: eleven(awayResolved, awayTactics.formation),
             homeBench: snapshot(homeResolved.bench),
             awayBench: snapshot(awayResolved.bench),
+            homeFormation: homeTactics.formation,
+            awayFormation: awayTactics.formation,
           }),
         })
         .where(eq(fixtures.id, fx.id));

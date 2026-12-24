@@ -2,7 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { players, transferListings } from "@/lib/schema";
 import type { LeagueContext } from "@/lib/session";
-import { FREE_AGENT_FEE_RATE } from "@/lib/economy";
+import { freeAgentFeeCents } from "@/lib/economy";
 
 export type FreeAgentView = {
   id: string;
@@ -18,9 +18,11 @@ export type FreeAgentView = {
 };
 
 // The rate lives in lib/economy.ts. A local divisor here said 1/5 while
-// app/(app)/free-agents/actions.ts charged FREE_AGENT_FEE_RATE (0.4), so the
+// app/(app)/free-agents/actions.ts charged 0.4, so the
 // list quoted every free agent at HALF his real price and the signing failed
 // or emptied the club by twice what the screen promised.
+
+const LONGEST_LIST = 120;
 
 export async function loadFreeAgents(
   ctx: LeagueContext,
@@ -74,10 +76,12 @@ export async function loadFreeAgents(
         overall: p.overall,
         potential: p.potential,
         marketValueEur: valEur,
-        signingFeeEur: Math.round(valEur * FREE_AGENT_FEE_RATE),
+        signingFeeEur: Math.round(freeAgentFeeCents(Number(p.marketValueCents), p.overall) / 100),
       };
     })
-    .sort((a, b) => b.overall - a.overall);
+    .sort((a, b) => b.overall - a.overall)
+    // Every season adds unsigned youngsters; nobody reads to the 200th.
+    .slice(0, LONGEST_LIST);
 }
 
 /** Live listings the viewer could buy: where an empty pool sends them. */

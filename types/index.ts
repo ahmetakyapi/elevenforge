@@ -35,6 +35,8 @@ export type Player = {
   val?: number;
   form?: number[];
   status?: PlayerStatus;
+  /** Ne zaman döner: "3 gün", "1 maç". Yalnız oynayamayanda dolu. */
+  outFor?: string;
   id?: string;
   // Position-aware attributes (0-99). Optional because landing-page
   // mock Players don't carry them; the squad query hydrates these from

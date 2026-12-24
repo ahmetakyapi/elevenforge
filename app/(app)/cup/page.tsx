@@ -112,15 +112,17 @@ function MyTie({ ties, me, myKit }: { ties: CupTie[]; me: string; myKit: KitClub
     }
     const label = ROUND_LABEL[last.round - 1];
     const score = `${last.homeScore}-${last.awayScore}`;
+    const pens = last.homeScore === last.awayScore;
     if (last.winnerId === null) {
       title = rivalName ? `${label} Rakibin ${rivalName}` : `${label} Rakibini Bekliyorsun`;
       body = `${last.dateLabel}, ${home ? "kendi sahanda" : "deplasmanda"}`;
     } else if (last.winnerId === me) {
+      if (last.round === 4) rival = null; // Kupa senin: arma da seninki.
       title = last.round === 4 ? "Kupa Senin" : `${label} Turunu Geçtin`;
-      body = last.round === 4 ? `Finalde ${rivalName} karşısında ${score}.` : `${rivalName} maçı ${score} bitti. Sıradaki rakibin bekleniyor.`;
+      body = last.round === 4 ? `Finalde ${rivalName} karşısında ${score}${pens ? ", penaltılarla kazandın" : ""}.` : `${rivalName} maçı ${score} bitti${pens ? ", penaltılarla geçtin" : ""}. Sıradaki rakibin bekleniyor.`;
     } else {
       title = last.round === 4 ? "Finalde Kaybettin" : `${label} Turunda Elendin`;
-      body = `${rivalName} maçı ${score} bitti.`;
+      body = `${rivalName} maçı ${score} bitti${pens ? ", penaltılarda kaybettin" : ""}.`;
     }
   }
   return (
@@ -178,6 +180,7 @@ function Tie({ t, me }: { t: CupTie; me: string }) {
           <div key={i} className={s.side} data-club={side.id ?? undefined} data-lost={(t.winnerId !== null && !won) || undefined}>
             {side.kit ? <CrestMark club={side.kit} size={24} /> : <i />}
             <span>{side.name ?? "Rakibi bekleniyor"}</span>
+            {won && t.homeScore === t.awayScore && <small>penaltılarla</small>}
             {side.score !== null && <b>{side.score}</b>}
           </div>
         );

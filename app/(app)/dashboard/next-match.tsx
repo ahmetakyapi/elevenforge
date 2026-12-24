@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Shirt, type KitClub } from "@/components/ui/crest";
 import type { DashboardData } from "@/lib/queries/dashboard";
+import { refereeNote } from "@/lib/engine/referees";
 import { formatInZone } from "@/lib/match-time";
 import { KickoffCountdown } from "./kickoff-countdown";
 import s from "./next-match.module.css";
@@ -43,6 +44,7 @@ export function NextMatch({ data: d, timeZone, actions }: { data: DashboardData;
         </p>
         <KickoffCountdown kickoffMs={f.scheduledAtMs} initialSeconds={f.secondsLeft} />
         <p className={s.venue}>{f.isDerby ? `Şehir derbisi, ${f.venue}` : f.venue}</p>
+        <p className={s.venue}>Hakem {f.referee.name}, {refereeNote(f.referee.strictness).toLocaleLowerCase("tr")}</p>
         <div className={s.actions}>{actions}</div>
       </div>
       {side(f.awayClubId, f.awayClubName, "Deplasman")}

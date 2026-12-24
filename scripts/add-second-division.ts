@@ -158,7 +158,7 @@ async function main() {
       for (const p of SQUAD_PACKS_D2[idx].players) {
         const off = ROLE_ATTR_OFFSETS[p.role] ?? ROLE_ATTR_OFFSETS.CM;
         const value =
-          p.val != null ? p.val * 100 : marketValueCents(p.ovr, p.pot, p.age);
+          marketValueCents(p.ovr, p.pot, p.age, p.pos);
         newPlayers.push({
           leagueId: l.id,
           clubId: club.id,
