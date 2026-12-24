@@ -33,7 +33,7 @@ export async function upgradeStadium() {
   if (!done) {
     return {
       ok: false as const,
-      error: `Bütçe yetersiz (€${(cost / 100 / 1_000_000).toFixed(1)}M gerek).`,
+      error: `Bütçe yetersiz (€${(cost / 100 / 1_000_000).toFixed(1).replace(".", ",")}M gerek).`,
     };
   }
   await db.insert(feedEvents).values({
@@ -62,7 +62,7 @@ export async function upgradeTraining() {
   if (!done) {
     return {
       ok: false as const,
-      error: `Bütçe yetersiz (€${(cost / 100 / 1_000_000).toFixed(1)}M gerek).`,
+      error: `Bütçe yetersiz (€${(cost / 100 / 1_000_000).toFixed(1).replace(".", ",")}M gerek).`,
     };
   }
   revalidatePath("/dashboard");

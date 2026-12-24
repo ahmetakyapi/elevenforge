@@ -40,8 +40,27 @@ export function seededRng(seed: number): () => number {
 const pick = <T>(arr: readonly T[], r: () => number): T =>
   arr[Math.floor(r() * arr.length)];
 
+/**
+ * Şablondaki 'in ve 'ı yalnız yer tutucudur; ek ismin son ünlüsüne göre
+ * seçilir (Trabzonspor'un, Sancar'ın, Amed SK'nin).
+ */
+const withSuffix = (name: string, kind: "gen" | "acc") => {
+  const last = name.trim().split(/\s+/).pop() ?? "";
+  const vowels = last.toLocaleLowerCase("tr").match(/[aıoueiöü]/g);
+  if (!vowels) return `${name}'${kind === "gen" ? "nin" : "yi"}`;
+  const v = vowels[vowels.length - 1];
+  const h = "aı".includes(v) ? "ı" : "ou".includes(v) ? "u" : "öü".includes(v) ? "ü" : "i";
+  const open = /[aıoueiöü]$/.test(last.toLocaleLowerCase("tr"));
+  if (kind === "gen") return `${name}'${open ? "n" : ""}${h}n`;
+  return `${name}'${open ? "y" : ""}${h}`;
+};
+
 const fill = (tpl: string, ctx: Record<string, unknown>) =>
-  tpl.replace(/\{(\w+)\}/g, (_, k) => String(ctx[k] ?? ""));
+  tpl
+    .replace(/\{(\w+)\}'(in|ı)(?=\s)/g, (_, k, s) =>
+      withSuffix(String(ctx[k] ?? ""), s === "in" ? "gen" : "acc"),
+    )
+    .replace(/\{(\w+)\}/g, (_, k) => String(ctx[k] ?? ""));
 
 // ─── Match verdicts ─────────────────────────────────────────────────────
 
@@ -61,13 +80,13 @@ export type VerdictCtx = {
 const V_ROUT = [
   "{winner} sahaya çıktı, {loser} ise anlaşılan otobüste kaldı. {loserManager} maç boyunca teknik alanda kollarını iki kez kavuşturdu; üçüncüsüne gerek görmedi.",
   "{winner} bu skoru alırken zorlanmadı. {loserManager} için tek teselli: hafta yedi gün ve maç sadece bir gün sürdü.",
-  "Bu bir maç değil, {winner} adına bir antrenmandı. {loserManager} soyunma odasında konuşacak çok şey bulacak — hepsi kötü.",
+  "Bu bir maç değil, {winner} adına bir antrenmandı. {loserManager} soyunma odasında konuşacak çok şey bulacak, hepsi kötü.",
   "{winner} işini erken bitirdi. {loser} taraftarı 60. dakikada çıkışa yöneldi, {loserManager} da onlara katılmayı düşünmüş olmalı.",
 ];
 
 const V_COMFORTABLE = [
   "{winner} kontrolü hiç bırakmadı. {winnerManager} planını kurdu, oyuncuları uyguladı; {loserManager} ise planını hâlâ arıyor.",
-  "{winner} net kazandı. {loserManager}'in maç sonu açıklaması merakla bekleniyor — özellikle savunma bölümü.",
+  "{winner} net kazandı. {loserManager}'in maç sonu açıklaması merakla bekleniyor, özellikle savunma bölümü.",
   "{winnerManager} istediğini aldı. {loser} cephesinde ise sessizlik hâkim; yönetimden de ses yok.",
 ];
 
@@ -86,7 +105,7 @@ const V_GOALLESS = [
 const V_DRAW = [
   "Puanlar paylaşıldı. İki manajer de 'kazanabilirdik' diyecek; ikisi de haksız değil.",
   "Beraberlik. {homeManager} bir puana razı görünüyor, {awayManager} ise deplasmandan puanla dönmenin hesabını yapıyor.",
-  "Ne kazanan var ne kaybeden — sadece iki takım ve bir tabelada duran eşit sayı.",
+  "Ne kazanan var ne kaybeden, sadece iki takım ve bir tabelada duran eşit sayı.",
 ];
 
 const V_DERBY = [
@@ -161,7 +180,7 @@ export function leadArticle(ctx: LeadCtx, r: () => number): string[] {
       [
         "Maçı {referee} yönetti. Tribünlerde atmosfer yüksekti; {winnerManager} maç sonunda taraftara doğru yürüyüp alkışladı.",
         "Karşılaşmanın hakemi {referee} idi. {loserManager}'in maç sonu ilk işi, hakemden çok kendi yarı sahasına bakmak oldu.",
-        "Düdüğün sahibi {referee}'ydi. İki manajer de sahayı terk ederken uzun uzun konuştu — muhtemelen aynı konuyu değil.",
+        "Düdüğün sahibi {referee}'ydi. İki manajer de sahayı terk ederken uzun uzun konuştu, muhtemelen aynı konuyu değil.",
       ],
       r,
     ),
@@ -218,7 +237,7 @@ export function column(
     pick(
       [
         "{topClub} zirvede oturuyor ve kimse bunu tesadüf sanmasın. {topManager} kadrosunu tanıyor, dizilişini rakibe göre kuruyor ve en önemlisi: kaybettiği haftalarda da aynı oyunu oynuyor.",
-        "Zirvede {topClub} var. {topManager} için söylenecek çok şey yok — işini yapıyor. Asıl mesele arkasındakilerin ne zaman uyanacağı.",
+        "Zirvede {topClub} var. {topManager} için söylenecek çok şey yok, işini yapıyor. Asıl mesele arkasındakilerin ne zaman uyanacağı.",
       ],
       r,
     ),
@@ -241,7 +260,7 @@ export function column(
   const p3 = fill(
     pick(
       [
-        "Ve dipte {bottomClub}. {bottomManager}'in koltuğu için 'sallanıyor' demek haksızlık olur — koltuk yerinde, oturan kişi rahatsız. Önümüzdeki üç hafta çok şeyi belirleyecek.",
+        "Ve dipte {bottomClub}. {bottomManager}'in koltuğu için 'sallanıyor' demek haksızlık olur, koltuk yerinde, oturan kişi rahatsız. Önümüzdeki üç hafta çok şeyi belirleyecek.",
         "Alt sıraya bakalım: {bottomClub}. {bottomManager} her hafta 'toparlanacağız' diyor. Takvim ise 'ne zaman' diye soruyor.",
         "{bottomClub} cephesinde durum ciddi. {bottomManager}'in elinde kadro var, zaman ise gitgide azalıyor.",
       ],
@@ -310,7 +329,7 @@ const NOTE_WIN = [
   "Rahat bir hafta geçirecek.",
 ];
 const NOTE_DRAW = [
-  "Bir puan da puandır — diye başlayan cümleyi kurdu.",
+  "Bir puan da puandır diye başlayan cümleyi kurdu.",
   "Ne kazandı ne kaybetti; ligde bu da bir strateji.",
   "Kazanabilirdi. Kaybedebilirdi de.",
 ];

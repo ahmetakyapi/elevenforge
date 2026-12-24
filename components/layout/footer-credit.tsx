@@ -16,54 +16,20 @@ function GithubMark({ size = 14 }: { size?: number }) {
   );
 }
 
-/**
- * Footer credit pinned to the bottom of every authenticated page. Links to
- * the project author's GitHub profile so visitors can find more work.
- */
+/** Oturumlu sayfaların altındaki imza. */
 export function FooterCredit() {
   return (
-    <footer
-      style={{
-        marginTop: 60,
-        position: "relative",
-        padding: "24px 28px",
-        borderTop: "1px solid var(--border)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 12,
-        flexWrap: "wrap",
-        color: "var(--muted)",
-        fontSize: 13,
-      }}
-    >
+    <footer className="app-foot">
       <span>ElevenForge</span>
-      <span style={{ opacity: 0.5 }}>·</span>
       <a
         href="https://github.com/ahmetakyapi"
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Ahmet Akyapı GitHub profili (yeni sekmede açılır)"
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 6,
-          color: "var(--text)",
-          textDecoration: "none",
-          padding: "4px 10px",
-          borderRadius: 8,
-          border: "1px solid var(--border)",
-          background: "color-mix(in oklab, var(--panel) 50%, transparent)",
-          transition: "border-color .15s",
-        }}
       >
         <GithubMark size={14} />
-        <span style={{ fontFamily: "var(--font-jetbrains, monospace)" }}>
-          @ahmetakyapi
-        </span>
+        Geliştiren: Ahmet Akyapı
       </a>
-      <span style={{ opacity: 0.5 }}>·</span>
-      <span>Geliştiren: Ahmet Akyapı</span>
     </footer>
   );
 }

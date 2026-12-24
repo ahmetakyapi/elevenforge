@@ -10,9 +10,13 @@ export type StatsRow = {
   role: string;
   age: number;
   overall: number;
+  num: number | null;
   clubId: string | null;
   clubName: string | null;
-  clubColor: string | null;
+  /** The club's kit, so a leaderboard can wear the shirt. Null when unowned. */
+  kit: { color: string; color2: string; short: string } | null;
+  /** Plays for the viewer's own club. */
+  isMine: boolean;
   goals: number;
   assists: number;
   yellow: number;
@@ -20,16 +24,29 @@ export type StatsRow = {
   ratingAvg: number | null;
 };
 
+export type TeamStatRow = {
+  clubId: string;
+  name: string;
+  kit: { color: string; color2: string; short: string };
+  isMine: boolean;
+  played: number;
+  value: number;
+};
+
+/** A form average of one match is that match, not form. */
+const FORM_MIN_MATCHES = 3;
+
 export type LeagueStats = {
   topScorers: StatsRow[];
   topAssists: StatsRow[];
   topRated: StatsRow[];
   cardsLeaders: StatsRow[];
-  cleanestPlayers: StatsRow[]; // most matches without yellow
+  /** The viewer's division, by goals scored and by goals conceded. */
+  bestAttack: TeamStatRow[];
+  bestDefence: TeamStatRow[];
+  divisionName: string;
   totalGoals: number;
   totalCards: number;
-  goldenBoot: StatsRow | null;
-  playmaker: StatsRow | null;
 };
 
 export async function loadLeagueStats(ctx: LeagueContext): Promise<LeagueStats> {
@@ -43,12 +60,14 @@ export async function loadLeagueStats(ctx: LeagueContext): Promise<LeagueStats> 
     .where(eq(clubs.leagueId, ctx.league.id));
   const clubMap = new Map(allClubs.map((c) => [c.id, c]));
 
+  const ratedMatches = new Map<string, number>();
   const rows: StatsRow[] = allPlayers.map((p) => {
     let ratings: number[] = [];
     try {
       const parsed = JSON.parse(p.lastRatings);
       if (Array.isArray(parsed)) ratings = parsed;
     } catch {}
+    ratedMatches.set(p.id, ratings.length);
     const ratingAvg =
       ratings.length > 0
         ? Math.round((ratings.reduce((s, r) => s + r, 0) / ratings.length) * 10) / 10
@@ -61,9 +80,11 @@ export async function loadLeagueStats(ctx: LeagueContext): Promise<LeagueStats> 
       role: p.role,
       age: p.age,
       overall: p.overall,
+      num: p.jerseyNumber,
       clubId: club?.id ?? null,
       clubName: club?.name ?? null,
-      clubColor: club?.color ?? null,
+      kit: club ? { color: club.color, color2: club.color2, short: club.shortName } : null,
+      isMine: club?.id === ctx.club.id,
       goals: p.goalsSeason,
       assists: p.assistsSeason,
       yellow: p.yellowCardsSeason,
@@ -84,24 +105,51 @@ export async function loadLeagueStats(ctx: LeagueContext): Promise<LeagueStats> 
     .filter((r) => r.yellow + r.red > 0)
     .sort((a, b) => b.yellow + b.red * 3 - (a.yellow + a.red * 3))
     .slice(0, 10);
+  // Early in a season nobody has three rated matches yet; ask for as many as
+  // the best-supplied player has, so the list fills instead of standing empty.
+  const minMatches = Math.min(FORM_MIN_MATCHES, Math.max(1, ...ratedMatches.values()));
   const topRated = [...rows]
-    .filter((r) => r.ratingAvg !== null)
-    .sort((a, b) => (b.ratingAvg ?? 0) - (a.ratingAvg ?? 0))
+    .filter((r) => r.ratingAvg !== null && (ratedMatches.get(r.playerId) ?? 0) >= minMatches)
+    .sort((a, b) => (b.ratingAvg ?? 0) - (a.ratingAvg ?? 0) || b.goals - a.goals || b.overall - a.overall)
     .slice(0, 10);
-  const cleanestPlayers = [...rows]
-    .filter((r) => r.yellow === 0 && r.red === 0 && (r.ratingAvg ?? 0) >= 6.5)
-    .sort((a, b) => (b.ratingAvg ?? 0) - (a.ratingAvg ?? 0))
-    .slice(0, 10);
+
+  /*
+    Two team tables instead of "Centilmen Oyuncular". That list was "no card,
+    rating at least 6.5, sorted by rating", which is the form list with a few
+    names missing: ten rows, the same ten faces, no new information.
+  */
+  const teams = allClubs
+    .filter((c) => c.division === ctx.club.division)
+    .map((c) => ({
+      clubId: c.id,
+      name: c.name,
+      kit: { color: c.color, color2: c.color2, short: c.shortName },
+      isMine: c.id === ctx.club.id,
+      played: c.seasonWins + c.seasonDraws + c.seasonLosses,
+      gf: c.seasonGoalsFor,
+      ga: c.seasonGoalsAgainst,
+    }))
+    .filter((c) => c.played > 0);
+  const team = (c: (typeof teams)[number], value: number): TeamStatRow => ({
+    clubId: c.clubId,
+    name: c.name,
+    kit: c.kit,
+    isMine: c.isMine,
+    played: c.played,
+    value,
+  });
+  const bestAttack = [...teams].sort((a, b) => b.gf - a.gf || a.ga - b.ga).slice(0, 5).map((c) => team(c, c.gf));
+  const bestDefence = [...teams].sort((a, b) => a.ga - b.ga || b.gf - a.gf).slice(0, 5).map((c) => team(c, c.ga));
 
   return {
     topScorers,
     topAssists,
     topRated,
     cardsLeaders,
-    cleanestPlayers,
+    bestAttack,
+    bestDefence,
+    divisionName: ctx.club.division === 1 ? "Süper Lig" : "1. Lig",
     totalGoals: rows.reduce((s, r) => s + r.goals, 0),
     totalCards: rows.reduce((s, r) => s + r.yellow + r.red, 0),
-    goldenBoot: topScorers[0] ?? null,
-    playmaker: topAssists[0] ?? null,
   };
 }

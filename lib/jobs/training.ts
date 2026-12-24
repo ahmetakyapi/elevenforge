@@ -309,7 +309,7 @@ export async function runWeeklyEconomy(
           leagueId: c.leagueId,
           clubId: c.id,
           eventType: "morale",
-          text: `${c.name} ${sp.name} sponsorluk dönemini tamamladı — sezon bonusu €${(sp.seasonBonusCents / 100 / 1_000_000).toFixed(1)}M ödendi.`,
+          text: `${c.name} ${sp.name} sponsorluk dönemini tamamladı — sezon bonusu €${(sp.seasonBonusCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M ödendi.`,
         });
       } else {
         nextSponsorJson = JSON.stringify({ ...sp, weeksLeft: remaining });

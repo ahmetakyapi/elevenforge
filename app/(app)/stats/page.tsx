@@ -1,321 +1,118 @@
 import Link from "next/link";
-import { PageHeader } from "@/components/craft/page-header";
-import { BarChart2, Goal, Hand, Star, Square, ShieldCheck } from "lucide-react";
+import type { ReactNode } from "react";
+import { SectionTitle } from "@/components/layout/section-title";
+import { CrestMark } from "@/components/ui/crest";
 import { requireLeagueContext } from "@/lib/session";
-import { loadLeagueStats, type StatsRow } from "@/lib/queries/stats";
+import { loadLeagueStats, type StatsRow, type TeamStatRow } from "@/lib/queries/stats";
+import { StatViews } from "./stat-views";
+import s from "./stats.module.css";
 
 export const dynamic = "force-dynamic";
 
-const POS_TINT: Record<StatsRow["position"], string> = {
-  GK: "var(--gold)",
-  DEF: "var(--indigo)",
-  MID: "var(--accent)",
-  FWD: "var(--emerald)",
+const FREE_KIT = { color: "#64748b", color2: "#e2e8f0", short: "—" };
+
+type Row = {
+  id: string;
+  href: string;
+  kit: { color: string; color2: string; short: string };
+  name: string;
+  sub?: string;
+  mine: boolean;
+  value: ReactNode;
 };
 
+const player = (r: StatsRow, value: ReactNode): Row => ({
+  id: r.playerId,
+  href: `/player/${r.playerId}`,
+  kit: r.kit ?? FREE_KIT,
+  name: r.name,
+  sub: r.clubName ?? "Serbest",
+  mine: r.isMine,
+  value,
+});
+const team = (r: TeamStatRow): Row => ({
+  id: r.clubId,
+  href: `/club/${r.clubId}`,
+  kit: r.kit,
+  name: r.name,
+  mine: r.isMine,
+  value: r.value,
+});
+
+/** Altı sıralama, üç görünüm: aynı anda yalnız iki liste okunur. */
 export default async function StatsPage() {
-  const ctx = await requireLeagueContext();
-  const s = await loadLeagueStats(ctx);
+  const d = await loadLeagueStats(await requireLeagueContext());
+  const cards = (r: StatsRow) => (
+    <span className={s.cards} role="img" aria-label={`${r.yellow} sarı, ${r.red} kırmızı kart`}>
+      {r.yellow > 0 && <span>{r.yellow}</span>}
+      {r.red > 0 && <span data-red>{r.red}</span>}
+    </span>
+  );
 
   return (
-    <div style={{ maxWidth: 1300, margin: "0 auto", padding: "20px 28px 60px" }}>
-      <PageHeader
-        tone="var(--accent)"
-        icon={<BarChart2 size={24} strokeWidth={1.6} />}
-        title={<>Lig Sıralamaları</>}
-        sub={
-          <>
-            Sezon {ctx.league.seasonNumber} · Hafta {ctx.league.weekNumber} ·
-            Toplam {s.totalGoals} gol · {s.totalCards} kart
-          </>
-        }
+    <div className="page">
+      <SectionTitle sub={`Bu sezon ${d.totalGoals} gol atıldı, ${d.totalCards} kart çıktı`} />
+      <StatViews
+        views={[
+          {
+            key: "goals",
+            label: "Gol ve Asist",
+            content: (
+              <>
+                <Board title="Gol Krallığı" rows={d.topScorers.map((r) => player(r, r.goals))} empty="İlk golle birlikte krallık yarışı burada başlar." />
+                <Board title="Asist Krallığı" rows={d.topAssists.map((r) => player(r, r.assists))} empty="İlk asistle birlikte liste dolmaya başlar." />
+              </>
+            ),
+          },
+          {
+            key: "form",
+            label: "Form ve Kart",
+            content: (
+              <>
+                <Board title="Formda Olanlar" rows={d.topRated.map((r) => player(r, r.ratingAvg?.toFixed(1).replace(".", ",")))} empty="Form puanı oynanan maçların ardından hesaplanır." />
+                <Board title="En Çok Kart Görenler" rows={d.cardsLeaders.map((r) => player(r, cards(r)))} empty="Bu sezon henüz kart çıkmadı." />
+              </>
+            ),
+          },
+          {
+            key: "teams",
+            label: "Takımlar",
+            content: (
+              <>
+                <Board title="En Çok Gol Atanlar" rows={d.bestAttack.map(team)} empty="İlk maçlar oynanınca dolar." />
+                <Board title="En Az Gol Yiyenler" rows={d.bestDefence.map(team)} empty="İlk maçlar oynanınca dolar." />
+              </>
+            ),
+          },
+        ]}
       />
+    </div>
+  );
+}
 
-      {(s.goldenBoot || s.playmaker) && (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 12,
-            marginBottom: 18,
-          }}
-          data-lp-grid="2"
-        >
-          {s.goldenBoot && (
-            <Crown
-              title="Gol Krallığı"
-              subtitle={`${s.goldenBoot.goals} gol`}
-              row={s.goldenBoot}
-              tint="var(--gold)"
-              Icon={Goal}
-            />
-          )}
-          {s.playmaker && (
-            <Crown
-              title="Asist Lideri"
-              subtitle={`${s.playmaker.assists} asist`}
-              row={s.playmaker}
-              tint="var(--cyan)"
-              Icon={Hand}
-            />
-          )}
-        </div>
+function Board({ title, rows, empty }: { title: string; rows: Row[]; empty: string }) {
+  return (
+    <section>
+      <h2 className={s.title}>{title}</h2>
+      {rows.length === 0 ? (
+        <p className={`glass ${s.empty}`}>{empty}</p>
+      ) : (
+        <ol className={`glass ${s.list}`}>
+          {rows.map((r, i) => (
+            <li key={r.id}>
+              <Link href={r.href} data-me={r.mine || undefined}>
+                <i>{i + 1}</i>
+                <CrestMark club={r.kit} size={28} />
+                <span>
+                  <b>{r.name}</b>
+                  {r.sub}
+                </span>
+                <strong>{r.value}</strong>
+              </Link>
+            </li>
+          ))}
+        </ol>
       )}
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }} data-lp-grid="2">
-        <Leaderboard title="Gol" Icon={Goal} tint="var(--emerald)" rows={s.topScorers} valueKey="goals" />
-        <Leaderboard title="Asist" Icon={Hand} tint="var(--cyan)" rows={s.topAssists} valueKey="assists" />
-        <Leaderboard title="Form (5 Maç Ort.)" Icon={Star} tint="var(--accent)" rows={s.topRated} valueKey="ratingAvg" decimals />
-        <Leaderboard title="Kart Liderleri" Icon={Square} tint="var(--warn)" rows={s.cardsLeaders} valueKey="yellow" extraKey="red" />
-      </div>
-      <div style={{ marginTop: 14 }}>
-        <Leaderboard
-          title="Centilmen Oyuncular"
-          Icon={ShieldCheck}
-          tint="var(--emerald)"
-          rows={s.cleanestPlayers}
-          valueKey="ratingAvg"
-          decimals
-          fullWidth
-        />
-      </div>
-    </div>
-  );
-}
-
-function Crown({
-  title,
-  subtitle,
-  row,
-  tint,
-  Icon,
-}: {
-  title: string;
-  subtitle: string;
-  row: StatsRow;
-  tint: string;
-  Icon: typeof Goal;
-}) {
-  return (
-    <Link
-      href={`/player/${row.playerId}`}
-      style={{
-        textDecoration: "none",
-        padding: "20px 22px",
-        borderRadius: 14,
-        background: `linear-gradient(135deg, color-mix(in oklab, ${tint} 22%, var(--panel)), var(--panel))`,
-        border: `1px solid color-mix(in oklab, ${tint} 30%, var(--border))`,
-        display: "flex",
-        gap: 16,
-        alignItems: "center",
-        color: "var(--text)",
-      }}
-    >
-      <div
-        style={{
-          width: 56,
-          height: 56,
-          borderRadius: 14,
-          background: `color-mix(in oklab, ${tint} 30%, transparent)`,
-          color: tint,
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <Icon size={28} strokeWidth={1.6} />
-      </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <span className="t-label" style={{ color: tint }}>
-          {title}
-        </span>
-        <div style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{row.name}</div>
-        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-          {row.clubName ?? "Serbest"} · {subtitle}
-        </div>
-      </div>
-      <div
-        className="t-mono"
-        style={{
-          padding: "6px 14px",
-          borderRadius: 8,
-          background: "color-mix(in oklab, var(--panel-2) 60%, transparent)",
-          color: tint,
-          fontWeight: 700,
-          fontSize: 18,
-        }}
-      >
-        {row.overall}
-      </div>
-    </Link>
-  );
-}
-
-function Leaderboard({
-  title,
-  Icon,
-  tint,
-  rows,
-  valueKey,
-  extraKey,
-  decimals,
-  fullWidth,
-}: {
-  title: string;
-  Icon: typeof Goal;
-  tint: string;
-  rows: StatsRow[];
-  valueKey: keyof StatsRow;
-  extraKey?: keyof StatsRow;
-  decimals?: boolean;
-  fullWidth?: boolean;
-}) {
-  if (rows.length === 0) {
-    return (
-      <div
-        style={{
-          padding: "20px 22px",
-          borderRadius: 12,
-          background: "var(--panel)",
-          border: "1px solid var(--border)",
-          gridColumn: fullWidth ? "1 / -1" : undefined,
-        }}
-      >
-        <Header Icon={Icon} tint={tint} title={title} />
-        <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 12 }}>
-          Henüz veri yok.
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div
-      style={{
-        padding: "16px 18px",
-        borderRadius: 12,
-        background: "var(--panel)",
-        border: "1px solid var(--border)",
-        gridColumn: fullWidth ? "1 / -1" : undefined,
-      }}
-    >
-      <Header Icon={Icon} tint={tint} title={title} />
-      <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 12 }}>
-        {rows.map((r, i) => {
-          const v = r[valueKey] as number | null | string;
-          const e = extraKey ? (r[extraKey] as number) : null;
-          return (
-            <Link
-              key={r.playerId}
-              href={`/player/${r.playerId}`}
-              style={{
-                display: "grid",
-                gridTemplateColumns: "24px 38px minmax(0, 1fr) 60px 60px",
-                gap: 8,
-                alignItems: "center",
-                padding: "8px 10px",
-                borderRadius: 8,
-                background:
-                  i === 0
-                    ? `color-mix(in oklab, ${tint} 14%, transparent)`
-                    : "color-mix(in oklab, var(--panel-2) 50%, transparent)",
-                textDecoration: "none",
-                color: "var(--text)",
-              }}
-            >
-              <span
-                className="t-mono"
-                style={{
-                  fontSize: 12,
-                  color: i === 0 ? tint : "var(--muted)",
-                  fontWeight: 700,
-                  textAlign: "center",
-                }}
-              >
-                {i + 1}
-              </span>
-              <span
-                className="t-mono"
-                style={{
-                  fontSize: 11.5,
-                  padding: "1px 5px",
-                  borderRadius: 3,
-                  background: `color-mix(in oklab, ${POS_TINT[r.position]} 22%, transparent)`,
-                  color: POS_TINT[r.position],
-                  textAlign: "center",
-                  fontWeight: 700,
-                }}
-              >
-                {r.role}
-              </span>
-              <div style={{ minWidth: 0 }}>
-                <div
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 600,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {r.name}
-                </div>
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: "var(--muted)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {r.clubName ?? "Serbest"}
-                </div>
-              </div>
-              <span
-                className="t-mono"
-                style={{ fontSize: 12, color: "var(--muted)", textAlign: "right" }}
-              >
-                OVR {r.overall}
-              </span>
-              <span
-                className="t-mono"
-                style={{
-                  fontSize: 14,
-                  fontWeight: 700,
-                  color: tint,
-                  textAlign: "right",
-                }}
-              >
-                {decimals && typeof v === "number" ? v.toFixed(1) : (v ?? "—")}
-                {extraKey && e !== null && e > 0 && (
-                  <span style={{ fontSize: 12, color: "var(--danger)", marginLeft: 4 }}>
-                    +{e}🟥
-                  </span>
-                )}
-              </span>
-            </Link>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function Header({
-  Icon,
-  tint,
-  title,
-}: {
-  Icon: typeof Goal;
-  tint: string;
-  title: string;
-}) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-      <Icon size={14} strokeWidth={1.6} style={{ color: tint }} />
-      <span className="t-label" style={{ color: tint }}>
-        {title}
-      </span>
-    </div>
+    </section>
   );
 }

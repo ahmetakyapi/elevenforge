@@ -3,10 +3,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { GlassCard } from "@/components/ui/primitives";
+import { CrestMark } from "@/components/ui/crest";
 import { useToast } from "@/components/ui/toast";
-import { PitchPatternSide } from "@/components/auth/pitch-side";
+import s from "@/components/auth/auth.module.css";
+import { PasswordInput } from "@/components/auth/password-input";
+import { deriveShortName } from "@/lib/utils";
 import { register } from "./actions";
+
+// lib/validation.ts → passwordSchema ile aynı sınır.
+const MIN_PASSWORD = 8;
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -20,9 +25,10 @@ export default function RegisterPage() {
   const toast = useToast();
 
   const emailValid = /.+@.+\..+/.test(email);
-  const passValid = p1.length >= 6;
+  const passValid = p1.length >= MIN_PASSWORD;
   const passMatch = p1 !== "" && p1 === p2;
-  const canSubmit = emailValid && passValid && passMatch && team.length > 0;
+  const canSubmit = emailValid && passValid && passMatch && team.trim().length >= 2;
+  const short = team.trim().length >= 2 ? deriveShortName(team) : "EF";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,212 +47,94 @@ export default function RegisterPage() {
       return;
     }
     toast({
-      icon: "⚽",
       title: result.joinedExisting ? "Lige katıldın" : "Takımın kuruldu",
       body: result.joinedExisting
-        ? `${team} — arkadaşının ligindesin.`
-        : `${team} — davet kodun: ${result.inviteCode}`,
+        ? `${team}, arkadaşının ligindesin.`
+        : `${team}, davet kodun: ${result.inviteCode}`,
       accent: "var(--indigo)",
     });
     router.push("/dashboard");
   };
 
   return (
-    <div
-      data-auth-shell
-      style={{
-        maxWidth: 1100,
-        margin: "0 auto",
-        padding: "40px 24px",
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-      }}
-    >
-      <div
-        data-auth-grid
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr 1fr",
-          gap: 28,
-          width: "100%",
-          minHeight: 600,
-        }}
-      >
-        <div data-auth-art>
-          <PitchPatternSide />
+    <form onSubmit={handleSubmit} className={s.form}>
+      <h1>Takımını Kur</h1>
+      <p className={s.lead}>
+        Kodun varsa arkadaşının ligine girersin, yoksa ligini sen kurarsın.
+      </p>
+      <div className={s.fields}>
+        <div className={s.team}>
+          <span className={s.crest}>
+            <CrestMark key={short} club={{ color: "#001a4b", color2: "#ffed00", short }} size={70} />
+          </span>
+          <label className={s.field}>
+            Takım Adı
+            <input
+              className="input"
+              placeholder="İstanbul Şehir FK"
+              value={team}
+              onChange={(e) => setTeam(e.target.value)}
+              maxLength={40}
+              required
+            />
+          </label>
         </div>
-        <GlassCard
-          pad={36}
-          hover={false}
-          className="auth-card"
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-          }}
+        <label className={s.field}>
+          E-posta
+          <input
+            className={`input ${email && emailValid ? "valid" : ""}`}
+            type="email"
+            placeholder="sen@ornek.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+            required
+          />
+        </label>
+        <label className={s.field}>
+          Şifre
+          <PasswordInput
+            className={passValid ? "valid" : ""}
+            value={p1}
+            onChange={(e) => setP1(e.target.value)}
+            autoComplete="new-password"
+            minLength={MIN_PASSWORD}
+          />
+          <small>En az {MIN_PASSWORD} karakter</small>
+        </label>
+        <label className={s.field}>
+          Şifre Tekrar
+          <PasswordInput
+            className={p2 ? (passMatch ? "valid" : "invalid") : ""}
+            value={p2}
+            onChange={(e) => setP2(e.target.value)}
+            autoComplete="new-password"
+          />
+          {p2 && !passMatch && <small data-bad>İki şifre aynı değil.</small>}
+        </label>
+        <label className={s.field}>
+          Davet Kodu (İsteğe Bağlı)
+          <input
+            className={`input ${s.code}`}
+            placeholder="Arkadaşının gönderdiği 6 haneli kod"
+            value={invite}
+            onChange={(e) => setInvite(e.target.value.toUpperCase())}
+            maxLength={6}
+            autoComplete="off"
+          />
+        </label>
+        {err && <p className={s.error} role="alert">{err}</p>}
+        <button
+          type="submit"
+          className={`btn btn-primary ${s.submit}`}
+          disabled={!canSubmit || status === "pending"}
         >
-          <form
-            onSubmit={handleSubmit}
-            style={{
-              maxWidth: 360,
-              // Centred in the card: pinned right, it left a dead strip
-              // the width of the form on the card's left.
-              marginInline: "auto",
-              width: "100%",
-            }}
-          >
-            <h1 className="t-h1" style={{ marginBottom: 8 }}>
-              Takımını Kur
-            </h1>
-            <div style={{ color: "var(--muted)", fontSize: 14, marginBottom: 24 }}>
-              5 dakikada ligini kur, arkadaşlarını davet et.
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <LabeledField label="E-posta">
-                <input
-                  className={`input ${
-                    email ? (emailValid ? "valid" : "invalid") : ""
-                  }`}
-                  type="email"
-                  placeholder="sen@ornek.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="email"
-                  required
-                />
-              </LabeledField>
-              <LabeledField label="Takım Adı">
-                <input
-                  className="input"
-                  placeholder="İstanbul Şehir FK"
-                  value={team}
-                  onChange={(e) => setTeam(e.target.value)}
-                  required
-                />
-                {team && <PreviewCrest name={team} />}
-              </LabeledField>
-              <LabeledField label="Şifre">
-                <input
-                  className={`input ${
-                    p1 ? (passValid ? "valid" : "invalid") : ""
-                  }`}
-                  type="password"
-                  placeholder="En az 6 karakter"
-                  value={p1}
-                  onChange={(e) => setP1(e.target.value)}
-                  autoComplete="new-password"
-                  required
-                />
-              </LabeledField>
-              <LabeledField label="Şifre Tekrar">
-                <input
-                  className={`input ${
-                    p2 ? (passMatch ? "valid" : "invalid") : ""
-                  }`}
-                  type="password"
-                  value={p2}
-                  onChange={(e) => setP2(e.target.value)}
-                  autoComplete="new-password"
-                  required
-                />
-              </LabeledField>
-              <LabeledField label="Davet Kodu (Opsiyonel)">
-                <input
-                  className="input"
-                  placeholder="Arkadaşının ligine katılmak için"
-                  value={invite}
-                  onChange={(e) => setInvite(e.target.value.toUpperCase())}
-                  maxLength={6}
-                  style={{
-                    fontFamily: "var(--font-jetbrains)",
-                    letterSpacing: "0.2em",
-                  }}
-                />
-              </LabeledField>
-              {err && (
-                <div
-                  style={{
-                    padding: "10px 14px",
-                    borderRadius: 10,
-                    background:
-                      "color-mix(in oklab, var(--danger) 10%, transparent)",
-                    border:
-                      "1px solid color-mix(in oklab, var(--danger) 40%, var(--border))",
-                    color: "var(--danger)",
-                    fontSize: 13,
-                  }}
-                >
-                  {err}
-                </div>
-              )}
-              <button
-                type="submit"
-                className="btn btn-primary btn-lg"
-                style={{ marginTop: 12, justifyContent: "center" }}
-                disabled={!canSubmit || status === "pending"}
-              >
-                {status === "pending" ? "Takımın kuruluyor…" : "Takımımı Kur"}
-              </button>
-              <Link
-                href="/login"
-                className="btn btn-ghost btn-sm"
-                style={{ justifyContent: "center", textDecoration: "none" }}
-              >
-                Zaten hesabın var mı?{" "}
-                <span style={{ color: "var(--indigo)" }}>Giriş Yap</span>
-              </Link>
-            </div>
-          </form>
-        </GlassCard>
+          {status === "pending" ? "Takımın Kuruluyor…" : "Takımımı Kur"}
+        </button>
       </div>
-    </div>
-  );
-}
-
-function LabeledField({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  // A <label>, so each input is named by its caption (see login/page.tsx).
-  return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <span className="t-label">{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function PreviewCrest({ name }: { name: string }) {
-  const letters = name
-    .split(/\s+/)
-    .map((s) => s[0])
-    .slice(0, 2)
-    .join("")
-    .toLocaleUpperCase("tr-TR");
-  return (
-    <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}>
-      <div
-        style={{
-          width: 32,
-          height: 32,
-          borderRadius: "50%",
-          background: "linear-gradient(135deg, var(--indigo), var(--emerald))",
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontFamily: "var(--font-manrope)",
-          fontWeight: 700,
-          color: "#fff",
-          fontSize: 13,
-        }}
-      >
-        {letters}
-      </div>
-      <span className="t-small">Arma önizlemesi · daha sonra değiştir</span>
-    </div>
+      <p className={s.swap}>
+        Zaten hesabın var mı?<Link href="/login">Giriş Yap</Link>
+      </p>
+    </form>
   );
 }

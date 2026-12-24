@@ -101,7 +101,7 @@ export async function claimLoginReward(userId: string): Promise<{
       leagueId: c.leagueId,
       clubId: c.id,
       eventType: "morale",
-      text: `${c.name} 7 gün seri giriş ödülünü aldı: €${(rewardEur / 1_000_000).toFixed(1)}M`,
+      text: `${c.name} 7 gün seri giriş ödülünü aldı: €${(rewardEur / 1_000_000).toFixed(1).replace(".", ",")}M`,
     });
   }
 

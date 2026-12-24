@@ -469,7 +469,7 @@ export async function buildSections(opts: {
     {
       label: "Toplam gol",
       value: String(totalGoals),
-      note: `${weekFixtures.length} maçta, maç başına ${(totalGoals / weekFixtures.length).toFixed(1)}`,
+      note: `${weekFixtures.length} maçta, maç başına ${(totalGoals / weekFixtures.length).toFixed(1).replace(".", ",")}`,
     },
     ...(biggest
       ? [

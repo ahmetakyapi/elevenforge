@@ -48,7 +48,7 @@ export const PROMPTS: PressPrompt[] = [
   },
   {
     code: "young-talent",
-    question: "Genç oyuncunun büyük bir alıcı geldiği konuşuluyor. Tepkin?",
+    question: "Genç oyuncuna büyük bir talip çıktığı konuşuluyor. Tepkin?",
     answers: [
       {
         code: "support",
@@ -66,7 +66,7 @@ export const PROMPTS: PressPrompt[] = [
       },
       {
         code: "spotlight",
-        text: "Bizden fiyat istesinler — pahalıya mal olur.",
+        text: "Bizden fiyat istesinler, pahalıya mal olur.",
         squadMoraleDelta: 0,
         prestigeDelta: 1,
         description: "Sertçe ama saygın — prestij +1.",
@@ -102,7 +102,7 @@ export const PROMPTS: PressPrompt[] = [
   },
   {
     code: "title-talk",
-    question: "Şampiyonluk yarışındasın — hedefini açıkça söyler misin?",
+    question: "Şampiyonluk yarışındasın, hedefini açıkça söyler misin?",
     answers: [
       {
         code: "promise",

@@ -1,0 +1,29 @@
+.columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px; margin-top: 40px; }
+.columns > section { display: flex; flex-direction: column; min-width: 0; }
+.heading { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; min-height: 44px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+.heading a { display: flex; align-items: center; gap: 6px; min-height: 44px; color: var(--muted); font-size: 15px; font-weight: 600; letter-spacing: 0; text-decoration: none; }
+.heading a:hover { color: var(--text); }
+.list { flex: 1; margin: 0; padding: 8px; list-style: none; display: flex; flex-direction: column; }
+
+.task { width: 100%; flex: 1 0 64px; display: flex; align-items: center; gap: 16px; padding: 8px 14px; border: 0; border-radius: 14px; background: none; color: var(--text); text-align: left; text-decoration: none; font: inherit; cursor: pointer; transition: background 150ms var(--ease); }
+.task:not([data-static]):hover { background: var(--panel-2); }
+.task[data-static] { cursor: default; }
+.task > svg { flex: none; color: var(--muted); }
+.task > svg:last-child { color: var(--muted-2); transition: translate 200ms var(--ease); }
+.task:hover > svg:last-child { translate: 2px 0; }
+.taskText { flex: 1; min-width: 0; }
+.taskText b { display: block; font-size: 16px; font-weight: 650; }
+.taskText span { display: block; overflow: hidden; font-size: 14.5px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+.list > li { flex: 1 0 48px; display: flex; }
+.rank { flex: 1; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-radius: 12px; color: var(--text); font-size: 15.5px; font-weight: 600; text-decoration: none; transition: background 150ms var(--ease); }
+.rank:hover { background: var(--panel-2); }
+.rank[data-me] { background: var(--panel-2); }
+.rank i { width: 20px; font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rank span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank b { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 900px) {
+  .columns { grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 28px; }
+}

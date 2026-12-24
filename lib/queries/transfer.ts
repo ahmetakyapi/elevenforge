@@ -30,7 +30,6 @@ export type TransferListingView = {
   /** Player's intrinsic market value (not the current listing price). */
   marketValueEur: number;
   hoursOn: number;
-  decay: string;
   sellerType: "bot" | "user";
   sellerName: string | null;
   sellerClubId: string | null;
@@ -58,6 +57,8 @@ export type TransferListingView = {
   defending: number;
   physical: number;
   goalkeeping: number;
+  /** Shirt number, printed on the seller's shirt in the row. */
+  num: number | null;
 };
 
 export type GlobalTransferView = {
@@ -118,9 +119,9 @@ export type ReturnedScoutView = {
 };
 
 export type MarketStatsView = {
-  movement: string;
   avgPrice: number;
   topPrice: number;
+  /** Transfers completed in the last 24 hours. */
   soldToday: number;
 };
 
@@ -138,6 +139,7 @@ export type SellRowView = {
   lastFormRating: number | null;
   marketValueEur: number;
   isListed: boolean;
+  num: number | null;
 };
 
 export type TransferPageData = {
@@ -268,7 +270,6 @@ export async function loadTransferData(
         priceEur,
         marketValueEur: Math.round(Number(r.player.marketValueCents) / 100),
         hoursOn,
-        decay: trending ? `↑${hoursOn}sa` : `↓${hoursOn}sa`,
         sellerType: r.listing.isBotMarket ? "bot" : "user",
         sellerName: sellerClub?.name ?? null,
         sellerClubId: r.listing.sellerClubId,
@@ -287,10 +288,11 @@ export async function loadTransferData(
         defending: r.player.defending,
         physical: r.player.physical,
         goalkeeping: r.player.goalkeeping,
+        num: r.player.jerseyNumber,
       };
     });
 
-  // 2. Global transfer ticker (last 24h)
+  // 2. The league's most recent transfers, newest first
   const history = await db
     .select()
     .from(transferHistory)
@@ -453,7 +455,6 @@ export async function loadTransferData(
       ),
     );
   const marketStats: MarketStatsView = {
-    movement: "↑ +12%",
     avgPrice,
     topPrice,
     soldToday: soldTodayRows.length,
@@ -481,6 +482,7 @@ export async function loadTransferData(
       lastFormRating: lastRating,
       marketValueEur: Math.round(Number(p.marketValueCents) / 100),
       isListed: p.status === "listed",
+      num: p.jerseyNumber,
     };
   });
 

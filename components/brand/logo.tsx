@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 
 type LogoProps = { size?: number; mono?: boolean; color?: string };
 
@@ -18,10 +18,12 @@ function LogoDefs({ id = "ef" }: { id?: string }) {
 }
 
 export function LogoAnvil({ size = 64, mono, color = "#fff" }: LogoProps) {
-  const fill = mono ? color : "url(#efa-grad)";
+  // Aynı sayfada iki logo olabilir; gizli olanın degradesi ötekini boş bırakır.
+  const id = useId();
+  const fill = mono ? color : `url(#${id}-grad)`;
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none">
-      <LogoDefs id="efa" />
+      <LogoDefs id={id} />
       <path d="M8 44 L56 44 L50 52 L14 52 Z" fill={fill} />
       <rect x="24" y="52" width="16" height="4" fill={fill} opacity="0.7" />
       <path d="M10 36 L54 36 L50 44 L14 44 Z" fill={fill} opacity="0.85" />
@@ -36,10 +38,11 @@ export function LogoAnvil({ size = 64, mono, color = "#fff" }: LogoProps) {
 }
 
 export function LogoHammer({ size = 64, mono, color = "#fff" }: LogoProps) {
-  const fill = mono ? color : "url(#efh-grad)";
+  const id = useId();
+  const fill = mono ? color : `url(#${id}-grad)`;
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none">
-      <LogoDefs id="efh" />
+      <LogoDefs id={id} />
       <rect
         x="14"
         y="44"
@@ -62,10 +65,11 @@ export function LogoHammer({ size = 64, mono, color = "#fff" }: LogoProps) {
 }
 
 export function LogoMonogram({ size = 64, mono, color = "#fff" }: LogoProps) {
-  const fill = mono ? color : "url(#efm-grad-v)";
+  const id = useId();
+  const fill = mono ? color : `url(#${id}-grad-v)`;
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none">
-      <LogoDefs id="efm" />
+      <LogoDefs id={id} />
       <path d="M18 10 L26 10 L26 54 L18 54 Z" fill={fill} />
       <path d="M38 10 L46 10 L46 54 L38 54 Z" fill={fill} />
       <rect x="18" y="10" width="28" height="6" fill={fill} opacity="0.55" />
@@ -76,10 +80,11 @@ export function LogoMonogram({ size = 64, mono, color = "#fff" }: LogoProps) {
 }
 
 export function LogoDiamond({ size = 64, mono, color = "#fff" }: LogoProps) {
-  const fill = mono ? color : "url(#efd-grad)";
+  const id = useId();
+  const fill = mono ? color : `url(#${id}-grad)`;
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none">
-      <LogoDefs id="efd" />
+      <LogoDefs id={id} />
       <path d="M32 4 L60 32 L32 60 L4 32 Z" fill={fill} />
       <path d="M32 14 L50 32 L32 50 L14 32 Z" fill="#04070d" />
       <path d="M32 14 L50 32 L32 50 L14 32 Z" fill={fill} opacity="0.6" />

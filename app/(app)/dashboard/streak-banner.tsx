@@ -1,10 +1,11 @@
 "use client";
 
 import { useTransition } from "react";
-import { Flame } from "lucide-react";
+import { Flame, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
 import type { StreakInfo } from "@/lib/queries/dashboard";
+import s from "./dashboard.module.css";
 import { claimDailyReward } from "./streak-actions";
 import { fmtEUR } from "@/lib/utils";
 
@@ -13,22 +14,22 @@ export function StreakBanner({ streak }: { streak: StreakInfo }) {
   const toast = useToast();
   const router = useRouter();
 
-  if (streak.streak === 0) return null;
+  if (streak.streak === 0 || !streak.rewardAvailable) return null;
 
   const claim = () =>
     startTransition(async () => {
       const res = await claimDailyReward();
       if (res.ok) {
         toast({
-          icon: "🔥",
+          icon: <Flame size={18} />,
           title: `${streak.streak}. gün ödülü`,
-          body: `+${fmtEUR(res.granted)} kasa'ya düştü`,
+          body: `+${fmtEUR(res.granted)} kasaya girdi`,
           accent: "var(--gold)",
         });
         router.refresh();
       } else {
         toast({
-          icon: "⚠",
+          icon: <TriangleAlert size={18} />,
           title: "Ödül alınamadı",
           body: res.error,
           accent: "var(--muted)",
@@ -37,58 +38,15 @@ export function StreakBanner({ streak }: { streak: StreakInfo }) {
     });
 
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        padding: "6px 12px",
-        borderRadius: 999,
-        background: streak.rewardAvailable
-          ? "color-mix(in oklab, var(--gold) 16%, var(--panel))"
-          : "var(--panel)",
-        border: `1px solid ${
-          streak.rewardAvailable
-            ? "color-mix(in oklab, var(--gold) 40%, var(--border))"
-            : "var(--border)"
-        }`,
-      }}
-    >
-      <Flame
-        size={14}
-        strokeWidth={2}
-        color={streak.rewardAvailable ? "var(--gold)" : "var(--muted)"}
-      />
-      <span
-        style={{
-          fontSize: 12.5,
-          fontWeight: 700,
-          color: streak.rewardAvailable ? "var(--gold)" : "var(--text-2)",
-        }}
-      >
-        {streak.streak}. Gün
+    <div className={s.task} data-static>
+      <Flame size={20} strokeWidth={1.6} aria-hidden />
+      <span className={s.taskText}>
+        <b>Günlük Ödül</b>
+        <span>{streak.streak}. gün, {fmtEUR(streak.rewardEur)}</span>
       </span>
-      {streak.rewardAvailable && (
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={pending}
-          onClick={claim}
-          style={{
-            padding: "3px 10px",
-            fontSize: 12,
-            borderRadius: 999,
-            background: "var(--gold)",
-            // Paired with --gold, which inverts between themes; see the note
-            // on --on-gold in app/globals.css.
-            color: "var(--on-gold)",
-            border: "none",
-            fontWeight: 700,
-          }}
-        >
-          {pending ? "…" : `+${fmtEUR(streak.rewardEur)} Al`}
-        </button>
-      )}
+      <button type="button" className="btn btn-sm" disabled={pending} onClick={claim}>
+        {pending ? "Alınıyor…" : "Ödülü Al"}
+      </button>
     </div>
   );
 }

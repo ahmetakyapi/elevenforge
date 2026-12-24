@@ -407,7 +407,7 @@ async function emergencySales(
       leagueId: club.leagueId,
       clubId: club.id,
       eventType: "transfer",
-      text: `${club.name} mali sıkıntı nedeniyle ${p.name}'i satmak zorunda kaldı (€${(fee / 100 / 1_000_000).toFixed(1)}M).`,
+      text: `${club.name} mali sıkıntı nedeniyle ${p.name}'i satmak zorunda kaldı (€${(fee / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
     });
     const idx = remaining.findIndex((r) => r.id === p.id);
     if (idx >= 0) remaining.splice(idx, 1);
@@ -895,7 +895,7 @@ async function buyFromMarket(
       leagueId: club.leagueId,
       clubId: club.id,
       eventType: "transfer",
-      text: `${club.name}, ${c.player.name} transferini bitirdi (€${(c.listing.priceCents / 100 / 1_000_000).toFixed(1)}M).`,
+      text: `${club.name}, ${c.player.name} transferini bitirdi (€${(c.listing.priceCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
     });
     bought++;
   }
@@ -1096,7 +1096,7 @@ async function respondToOffers(
         leagueId: club.leagueId,
         clubId: offer.fromClubId,
         eventType: "transfer",
-        text: `${p.name}, ${club.name} kulübünden ayrıldı (€${(amount / 100 / 1_000_000).toFixed(1)}M).`,
+        text: `${p.name}, ${club.name} kulübünden ayrıldı (€${(amount / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
       });
       handled++;
       continue;
@@ -1114,7 +1114,7 @@ async function respondToOffers(
           status: "countered",
           counterCents: askingPrice,
           respondedAt: new Date(),
-          message: `${p.name} için €${(askingPrice / 100 / 1_000_000).toFixed(1)}M istiyoruz.`,
+          message: `${p.name} için €${(askingPrice / 100 / 1_000_000).toFixed(1).replace(".", ",")}M istiyoruz.`,
         })
         .where(
           and(eq(transferOffers.id, offer.id), eq(transferOffers.status, "pending")),

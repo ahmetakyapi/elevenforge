@@ -249,7 +249,7 @@ export async function resolveTransferBids(
         eventType: "transfer",
         text:
           `${player.name}, ${bids.length} kulübün yarıştığı açık artırmayı ` +
-          `€${(Number(bid.amountCents) / 100 / 1_000_000).toFixed(1)}M ile ` +
+          `€${(Number(bid.amountCents) / 100 / 1_000_000).toFixed(1).replace(".", ",")}M ile ` +
           `${buyer?.name ?? "yeni kulübü"} kazandı.`,
       });
 

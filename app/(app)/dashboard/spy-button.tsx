@@ -1,8 +1,11 @@
 "use client";
 
-import { Eye } from "lucide-react";
+import { Eye, TriangleAlert } from "lucide-react";
 import { useState, useTransition } from "react";
 import { useToast } from "@/components/ui/toast";
+import { roleName } from "@/lib/role-names";
+import { Dialog } from "./dialog";
+import s from "./spy-button.module.css";
 import { sendSpy, type SpyReport } from "./spy-actions";
 
 const MENTALITY_LABEL = ["Çok Defansif", "Defansif", "Dengeli", "Hücumcu", "Çok Hücumcu"];
@@ -14,7 +17,7 @@ const TEMPO_LABEL = ["Yavaş", "Sakin", "Orta", "Hızlı", "Çok Hızlı"];
  * opponent formation, dial readout, projected XI. Idempotent per fixture
  * (cached row), so re-clicking is free.
  */
-export function SpyButton() {
+export function SpyButton({ spied }: { spied: boolean }) {
   const [report, setReport] = useState<SpyReport | null>(null);
   const [pending, startTransition] = useTransition();
   const toast = useToast();
@@ -23,14 +26,14 @@ export function SpyButton() {
     <>
       <button
         type="button"
-        className="btn btn-ghost btn-sm"
+        className="btn btn-ghost"
         disabled={pending}
         onClick={() => {
           startTransition(async () => {
             const res = await sendSpy();
             if (!res.ok) {
               toast({
-                icon: "⚠",
+                icon: <TriangleAlert size={18} />,
                 title: "Casus geri döndü",
                 body: res.error,
                 accent: "var(--danger)",
@@ -38,157 +41,47 @@ export function SpyButton() {
               return;
             }
             setReport(res.report);
-            toast({
-              icon: "🕵",
-              title: res.report.cached ? "Rapor önbellekte" : "Casus döndü",
-              body: `${res.report.targetName} taktik raporu hazır`,
-              accent: "var(--indigo)",
-            });
           });
         }}
-        title="Rakibin taktiğini ve dizilişini öğren — €1M"
+        title="Rakibin taktiğini ve dizilişini öğren"
       >
-        <Eye size={14} strokeWidth={1.6} />
-        {pending ? "Casus yolda…" : "Casus Gönder"}
+        <Eye size={16} strokeWidth={1.7} />
+        {pending ? "Bekle…" : spied || report ? "Casus Raporu" : "Casus Gönder, €1M"}
       </button>
       {report && (
-        <div
-          onClick={() => setReport(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,.6)",
-            backdropFilter: "blur(4px)",
-            zIndex: 100,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
+        <Dialog
+          title={report.targetName}
+          sub="Beklenen taktiği ve ilk on biri"
+          onClose={() => setReport(null)}
         >
-          <div data-no-reveal
-            data-modal
-            data-modal-panel
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "var(--panel)",
-              border: "1px solid var(--border)",
-              borderRadius: 16,
-              padding: 24,
-              maxWidth: 560,
-              width: "100%",
-              maxHeight: "80vh",
-              overflow: "auto",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div>
-                <div className="t-h2">
-                  Casus Raporu · {report.targetName}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setReport(null)}
-              >
-                Kapat
-              </button>
-            </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(4, 1fr)",
-                gap: 10,
-                marginTop: 18,
-              }}
-            >
-              <Stat label="Diziliş" value={report.formation} />
-              <Stat label="Mentalite" value={MENTALITY_LABEL[Math.max(0, Math.min(4, report.mentality))]} />
-              <Stat label="Press" value={PRESSING_LABEL[Math.max(0, Math.min(4, report.pressing))]} />
-              <Stat label="Tempo" value={TEMPO_LABEL[Math.max(0, Math.min(4, report.tempo))]} />
-            </div>
-            <div style={{ marginTop: 22 }}>
-              <span className="t-label">Beklenen İlk 11</span>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
-                {report.lineup.map((p, i) => (
-                  <div
-                    key={`${p.name}-${i}`}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 12,
-                      padding: "8px 12px",
-                      borderRadius: 8,
-                      background: "color-mix(in oklab, var(--panel-2) 60%, transparent)",
-                      border: "1px solid var(--border)",
-                    }}
-                  >
-                    <span
-                      className="t-mono"
-                      style={{
-                        width: 36,
-                        textAlign: "center",
-                        color: "var(--muted)",
-                        fontSize: 12,
-                      }}
-                    >
-                      {p.role}
-                    </span>
-                    <span style={{ flex: 1 }}>{p.name}</span>
-                    <span
-                      className="t-mono"
-                      style={{
-                        padding: "2px 8px",
-                        borderRadius: 4,
-                        background:
-                          p.ovr >= 85
-                            ? "color-mix(in oklab, var(--emerald) 30%, transparent)"
-                            : p.ovr >= 78
-                              ? "color-mix(in oklab, var(--indigo) 22%, transparent)"
-                              : "color-mix(in oklab, var(--muted) 22%, transparent)",
-                        fontSize: 12,
-                      }}
-                    >
-                      {p.ovr}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            {report.cached && (
-              <div
-                style={{
-                  marginTop: 16,
-                  fontSize: 12,
-                  color: "var(--muted)",
-                  textAlign: "center",
-                }}
-              >
-                Bu rapor önbellekten — bu maç için yeni bir ücret alınmadı.
-              </div>
-            )}
-          </div>
-        </div>
+          <dl className={s.dials}>
+            <Dial label="Diziliş" value={report.formation} />
+            <Dial label="Mentalite" value={at(MENTALITY_LABEL, report.mentality)} />
+            <Dial label="Baskı" value={at(PRESSING_LABEL, report.pressing)} />
+            <Dial label="Tempo" value={at(TEMPO_LABEL, report.tempo)} />
+          </dl>
+          <ul className={s.lineup}>
+            {report.lineup.map((p, i) => (
+              <li key={`${p.name}-${i}`}>
+                <span className={s.player}>{p.name}</span>
+                <span className={s.role}>{roleName(p.role)}</span>
+                <b>{p.ovr}</b>
+              </li>
+            ))}
+          </ul>
+        </Dialog>
       )}
     </>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+const at = (labels: string[], i: number) => labels[Math.max(0, Math.min(labels.length - 1, i))];
+
+function Dial({ label, value }: { label: string; value: string }) {
   return (
-    <div
-      style={{
-        padding: "10px 12px",
-        borderRadius: 8,
-        background: "color-mix(in oklab, var(--panel-2) 60%, transparent)",
-        border: "1px solid var(--border)",
-      }}
-    >
-      <div className="t-caption" style={{ fontSize: 12 }}>
-        {label}
-      </div>
-      <div style={{ fontWeight: 600, marginTop: 2, fontSize: 13 }}>{value}</div>
+    <div>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }

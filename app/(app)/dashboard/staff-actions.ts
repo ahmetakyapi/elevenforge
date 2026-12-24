@@ -27,7 +27,7 @@ export async function hireStaff(input: { staffId: string }) {
   if (!paid) {
     return {
       ok: false as const,
-      error: `Bütçe yetersiz (€${(member.hireCostCents / 100 / 1_000_000).toFixed(1)}M gerek).`,
+      error: `Bütçe yetersiz (€${(member.hireCostCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M gerek).`,
     };
   }
   const current = parseStaffJson(ctx.club.staffJson);

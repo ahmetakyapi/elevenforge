@@ -1,6 +1,6 @@
 "use client";
 
-import { Zap } from "lucide-react";
+import { TriangleAlert, Zap } from "lucide-react";
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toast";
@@ -14,23 +14,23 @@ export function PlayNextRoundButton() {
   return (
     <button
       type="button"
-      className="btn btn-primary"
+      className="btn"
       disabled={pending}
       onClick={() => {
         startTransition(async () => {
           const res = await playNextRound();
           if (res.ok) {
             toast({
-              icon: "⚽",
+              icon: <Zap size={18} />,
               title: `Hafta ${res.weekNumber} oynandı`,
-              body: `${res.simulated} maç · ${res.newspaper ? "gazete yayında" : "gazete yok"}`,
+              body: `${res.simulated} maç oynandı${res.newspaper ? ", gazete yayında" : ""}`,
               accent: "var(--emerald)",
             });
             router.refresh();
           } else {
             toast({
-              icon: "⚠",
-              title: "Olmadı",
+              icon: <TriangleAlert size={18} />,
+              title: "Hafta oynanamadı",
               body: res.error,
               accent: "var(--danger)",
             });
@@ -38,7 +38,7 @@ export function PlayNextRoundButton() {
         });
       }}
     >
-      <Zap size={14} strokeWidth={1.8} />
+      <Zap size={16} strokeWidth={1.7} />
       {pending ? "Maçlar oynanıyor…" : "Sıradaki Haftayı Oyna"}
     </button>
   );

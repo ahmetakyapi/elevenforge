@@ -4,6 +4,8 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -34,50 +36,30 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }, t.duration ?? 4000);
   }, []);
 
+  // Açık bir <dialog> en üst katmandadır; bildirim arkasında kalmasın diye
+  // yığın da popover olarak o katmana, her yeni bildirimde en üste çıkar.
+  const stack = useRef<HTMLDivElement>(null);
+  const newest = toasts.at(-1)?.id;
+  useEffect(() => {
+    const el = stack.current;
+    if (!el?.showPopover) return;
+    if (el.matches(":popover-open")) el.hidePopover();
+    if (newest) el.showPopover();
+  }, [newest]);
+
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div
-        data-toast-stack
-        style={{
-          position: "fixed",
-          bottom: 20,
-          right: 20,
-          zIndex: 9999,
-          display: "flex",
-          flexDirection: "column-reverse",
-          gap: 10,
-          pointerEvents: "none",
-          maxWidth: 360,
-        }}
-      >
+      <div ref={stack} popover="manual" data-toast-stack className="toast-stack" role="status">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="glass anim-slide-in-right"
-            style={{
-              padding: "12px 16px",
-              borderRadius: 12,
-              pointerEvents: "auto",
-              display: "flex",
-              gap: 10,
-              alignItems: "flex-start",
-              minWidth: 280,
-              background: "color-mix(in oklab, var(--bg) 90%, var(--panel) 10%)",
-              borderColor: t.accent
-                ? `color-mix(in oklab, ${t.accent} 40%, var(--border))`
-                : "var(--border)",
-              boxShadow: "var(--shadow-lg)",
-            }}
+            className="toast"
           >
-            {t.icon && <span style={{ fontSize: 18, lineHeight: 1.2 }}>{t.icon}</span>}
-            <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1 }}>
-              {t.title && (
-                <span className="t-h3" style={{ fontSize: 14 }}>
-                  {t.title}
-                </span>
-              )}
-              {t.body && <span className="t-small">{t.body}</span>}
+            {t.icon && <span aria-hidden style={{ color: t.accent }}>{t.icon}</span>}
+            <div>
+              {t.title && <b>{t.title}</b>}
+              {t.body && <p>{t.body}</p>}
             </div>
           </div>
         ))}

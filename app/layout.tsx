@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Manrope, JetBrains_Mono } from "next/font/google";
+import { Manrope } from "next/font/google";
 import "./globals.css";
 // After globals: the craft layer restates a few base rules (nav pill, glass
 // light) and has to win on source order. Imported here, not via CSS @import —
@@ -12,20 +12,14 @@ const manrope = Manrope({
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains",
-  subsets: ["latin"],
-  display: "swap",
-});
-
 export const metadata: Metadata = {
-  title: "ElevenForge — 36 kulüp. 2 lig. 1 efsane.",
+  title: "ElevenForge: 36 Kulüp. 2 Lig. 1 Efsane.",
   description:
     "Arkadaşlarınla kurduğun sosyal futbol menajerlik ligi. Her gün ligin seçtiği saatte maçlar, canlı anlatım, transfer pazarı ve taktik tahtası.",
   applicationName: "ElevenForge",
   metadataBase: new URL("https://elevenforge.com"),
   openGraph: {
-    title: "ElevenForge — 36 kulüp. 2 lig. 1 efsane.",
+    title: "ElevenForge: 36 Kulüp. 2 Lig. 1 Efsane.",
     description:
       "Arkadaşlarınla kurduğun sosyal futbol menajerlik ligi. Süper Lig 2026-27 kadroları, her gün maç, canlı Türkçe anlatım.",
     type: "website",
@@ -34,7 +28,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "ElevenForge — 36 kulüp. 2 lig. 1 efsane.",
+    title: "ElevenForge: 36 Kulüp. 2 Lig. 1 Efsane.",
     description:
       "Sosyal futbol menajerlik ligi. Davet koduyla kur; her gün maç, canlı anlatım, transfer pazarı.",
   },
@@ -64,7 +58,7 @@ export default function RootLayout({
       data-scroll-behavior="smooth"
       data-accent="indigo"
       suppressHydrationWarning
-      className={`${manrope.variable} ${jetbrainsMono.variable}`}
+      className={manrope.variable}
     >
       <head>
         {/*

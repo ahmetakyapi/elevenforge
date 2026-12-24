@@ -84,7 +84,7 @@ export async function signFreeAgent(input: { playerId: string }) {
   if (!paid) {
     return {
       ok: false as const,
-      error: `Bütçe yetersiz (€${(fee / 100 / 1_000_000).toFixed(1)}M imzalama bonusu).`,
+      error: `Bütçe yetersiz (€${(fee / 100 / 1_000_000).toFixed(1).replace(".", ",")}M imzalama bonusu).`,
     };
   }
 

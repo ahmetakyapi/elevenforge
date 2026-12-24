@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { formatInZone } from "@/lib/match-time";
-import { clubs, fixtures } from "@/lib/schema";
+import { clubs, fixtures, players } from "@/lib/schema";
 import type { LeagueContext } from "@/lib/session";
 import type { MatchEvent, MatchStats } from "@/lib/engine/match";
 
@@ -25,6 +25,8 @@ export type MatchReplayData = {
   /** Pre-formatted in the league timezone — see formatInZone. */
   playedAtLabel: string;
   events: MatchEvent[];
+  /** Olaylarda geçen oyuncuların adları (gol, asist, kart), kimliğe göre. */
+  names: Record<string, string>;
   stats: MatchStats;
 } | null;
 
@@ -114,6 +116,22 @@ export async function loadLatestMatch(
   stats.xgHome = num(stats.xgHome, 0);
   stats.xgAway = num(stats.xgAway, 0);
 
+  // Olay kaydı oyuncuyu yalnız kimliğiyle tutuyor; gol ve kart listesi
+  // "Fenerbahçe" yerine golü atanın adını yazabilsin.
+  const ids = [
+    ...new Set(
+      events
+        .flatMap((e) => [e.scorerId, e.assisterId, e.cardPlayerId])
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const named = ids.length
+    ? await db
+        .select({ id: players.id, name: players.name })
+        .from(players)
+        .where(inArray(players.id, ids))
+    : [];
+
   return {
     fixtureId: fixture.id,
     homeClubId: home[0].id,
@@ -139,6 +157,7 @@ export async function loadLatestMatch(
     playedAt: new Date(fixture.playedAt!),
     playedAtLabel: formatInZone(new Date(fixture.playedAt!), ctx.league.timeZone),
     events,
+    names: Object.fromEntries(named.map((p) => [p.id, p.name])),
     stats,
   };
 }

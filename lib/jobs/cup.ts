@@ -215,7 +215,7 @@ export async function runCupRound(opts: { leagueId: string }): Promise<{
       leagueId: opts.leagueId,
       clubId: winnerId,
       eventType: "match",
-      text: `${roundLabel[fx.round]}: ${winnerName} ${homeScore}-${awayScore} ${loserName}`,
+      text: `${roundLabel[fx.round]}: ${winnerName} ${Math.max(homeScore, awayScore)}-${Math.min(homeScore, awayScore)} ${loserName}`,
     });
 
     // Advance winner to next round's slot.

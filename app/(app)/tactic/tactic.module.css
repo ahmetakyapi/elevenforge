@@ -1,0 +1,112 @@
+.save { min-width: 156px; }
+.save:disabled { opacity: 1; background: var(--panel); color: var(--muted); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 392px; gap: 24px; }
+
+/* Sekmeler ve diziliş aynı dilde: seçili olan yalnız ton değiştirir. */
+.shape, .tabs { display: flex; }
+.shape { justify-content: space-between; margin-bottom: 10px; }
+.shape button, .tabs button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: inherit; font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; transition: background 150ms var(--ease), color 150ms var(--ease); }
+.shape button:hover, .tabs button:hover { color: var(--text); }
+.shape button[aria-pressed="true"] { background: var(--panel); color: var(--text); }
+.tabs button[aria-selected="true"] { background: var(--panel-2); color: var(--text); }
+
+/* ── Saha ────────────────────────────────────────────────────── */
+.field { min-width: 0; }
+.field, .panel { scroll-margin-top: 80px; }
+.pitch { position: relative; aspect-ratio: 68 / 74; border-radius: 20px; overflow: hidden; }
+.slot { width: 112px; padding: 0; display: grid; grid-template-columns: max-content; justify-content: center; justify-items: center; border: 0; background: none; color: #fff; font-family: inherit; cursor: grab; -webkit-tap-highlight-color: transparent; }
+.slot:active { cursor: grabbing; }
+.kit { position: relative; display: block; transition: scale 200ms var(--ease); }
+.shirt { filter: drop-shadow(0 5px 6px rgb(0 0 0 / 0.35)); }
+.slot[data-on] .kit, .slot[data-over] .kit { scale: 1.16; }
+.plate { max-width: 138px; display: flex; gap: 6px; margin-top: 2px; padding: 2px 8px; border-radius: 8px; font-size: 14px; line-height: 1.4; text-shadow: 0 1px 3px rgb(0 0 0 / 0.55); }
+.plate strong { overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.plate strong i { font-style: normal; }
+.plate small { font-size: 14px; font-weight: 750; font-variant-numeric: tabular-nums; }
+/* Renk yalnız yanlış yerde oynayanda. */
+.slot[data-fit="1"] small { color: #fcd34d; }
+.slot[data-fit="0"] small { color: #fca5a5; }
+.slot[data-on] .plate, .slot[data-over] .plate { background: #fff; color: #0b1020; text-shadow: none; }
+.slot[data-on] .plate small, .slot[data-over] .plate small { color: inherit; }
+.out { position: absolute; right: -4px; top: -2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: #dc2626; }
+.empty { width: 50px; height: 50px; display: grid; place-items: center; border: 1.5px dashed rgb(255 255 255 / 0.5); border-radius: 14px; }
+
+.power { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 28px; margin: 16px 0 0; }
+.power > div { display: flex; align-items: baseline; gap: 8px; }
+.power dt { font-size: 15px; color: var(--muted); }
+.power dd { margin: 0; font-size: 20px; font-weight: 750; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.power p { margin: 0 0 0 auto; font-size: 14.5px; color: var(--warn); }
+
+/* ── Hazırlık paneli: sahayla aynı boyda, içi kayar ──────────── */
+.panel { display: flex; flex-direction: column; min-height: 0; contain: size; padding: 8px 8px 0; overflow: hidden; }
+.tabs { gap: 2px; padding-bottom: 8px; }
+.tabs button { flex: 1 1 auto; padding: 0 10px; }
+.body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.none { margin: 0; padding: 48px 24px; color: var(--muted); text-align: center; }
+.benchList { margin: 0; padding: 0 0 8px; list-style: none; }
+.benchRow { width: 100%; min-height: 60px; display: flex; align-items: center; gap: 14px; padding: 6px 14px; border: 0; border-radius: 14px; background: none; color: var(--text); font: inherit; text-align: left; cursor: grab; transition: background 150ms var(--ease), opacity 150ms var(--ease); }
+.benchRow:hover, .benchRow[aria-pressed="true"] { background: var(--panel-2); }
+.benchRow[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.benchRow[data-unfit] { opacity: 0.42; }
+.benchRow > span { flex: 1; min-width: 0; }
+.benchRow b, .benchRow small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.benchRow b { font-size: 15.5px; font-weight: 650; }
+.benchRow small { font-size: 14px; color: var(--muted); }
+.benchRow strong { font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; }
+
+.dials { min-height: 100%; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: 8px 14px 14px; }
+.style { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 15px; font-weight: 650; }
+.style select { width: 196px; min-height: 44px; }
+.dial { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
+.dial h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.dial output { font-size: 14.5px; color: var(--muted); }
+.track { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, 1fr); margin: 0 -2px; }
+.track button { height: 32px; padding: 0 2px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.track button::before { content: ""; display: block; height: 6px; border-radius: 6px; background: var(--panel-hover); transition: background 150ms var(--ease); }
+.track button[data-fill]::before { background: var(--text-2); }
+.track button:not([data-fill]):hover::before { background: var(--muted-2); }
+.effect { min-height: 64px; margin: 0; font-size: 14.5px; line-height: 1.45; color: var(--muted); text-wrap: pretty; }
+.effect b { font-weight: 650; color: var(--text-2); }
+
+.plan { padding: 8px 14px 14px; }
+.plan > p { margin: 0; font-size: 14.5px; line-height: 1.45; color: var(--muted); }
+.plan > p[data-warn] { color: var(--warn); }
+.plan ol { display: grid; gap: 26px; margin: 18px 0 0; padding: 0; list-style: none; }
+.plan li { display: grid; gap: 8px; }
+.plan select { width: 100%; min-height: 44px; text-overflow: ellipsis; }
+.planHead { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.planHead button { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; }
+.planHead button:hover { background: var(--panel-2); color: var(--text); }
+.minute { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--muted); }
+.minute input { width: 52px; height: 44px; border: 0; border-radius: 12px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
+
+.presets { margin: 0 -12px -8px; padding: 0; list-style: none; }
+.presets button { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 16px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--text); font: inherit; font-size: 16px; text-align: left; cursor: pointer; transition: background 150ms var(--ease); }
+.presets button:hover { background: var(--panel-hover); }
+.presets b { width: 20px; font-weight: 700; }
+.presets span { flex: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.dock { position: fixed; z-index: 500; inset: auto 0 24px; display: flex; align-items: center; gap: 18px; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; padding: 10px 10px 10px 20px; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-pop); font-size: 15px; }
+
+.toBench { display: none; }
+
+@media (max-width: 1020px) {
+  .toBench { display: inline-flex; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .panel { contain: none; }
+  .body { overflow: visible; }
+  .dials { gap: 10px; }
+  .track button { height: 44px; }
+}
+@media (max-width: 760px) {
+  .shape button { padding: 0 8px; font-size: 14.5px; }
+  .pitch { aspect-ratio: 68 / 88; margin: 0 -8px; }
+  .slot { width: 76px; }
+  .shirt { width: 46px; height: 46px; }
+  .plate { max-width: 122px; padding: 1px 6px; font-size: 13px; gap: 4px; }
+  .plate small { font-size: 13px; }
+  .plate strong i { display: none; }
+  .power { justify-content: space-between; gap: 4px 12px; }
+  .power p { margin: 4px 0 0; flex-basis: 100%; }
+  .dock { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+}

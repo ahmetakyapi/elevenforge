@@ -1,0 +1,32 @@
+.who { display: flex; align-items: center; gap: 24px; margin: 4px 0 40px; }
+.who h1 { margin: 0 0 4px; font-size: 32px; font-weight: 750; letter-spacing: -0.035em; line-height: 1.15; }
+.who p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.title { margin: 40px 0 14px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+
+.leagues { padding: 8px; }
+.league { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 20px; align-items: center; gap: 16px; width: 100%; min-height: 72px; padding: 10px 16px; border: 0; border-radius: 14px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background 150ms var(--ease); }
+.league:hover { background: var(--panel-2); }
+.league:disabled { opacity: 0.6; cursor: progress; }
+.league > svg:last-child { color: var(--muted-2); }
+.leagueName { font-size: 16px; font-weight: 650; }
+.leagueName small { display: block; margin-top: 2px; font-size: 14.5px; font-weight: 500; color: var(--muted); }
+.stat { font-size: 15px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* Kazanılan kupa metal renginde, bekleyen yalnız gölgesiyle durur. */
+.shelf { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 32px 12px; margin: 0; padding: 36px 20px 32px; list-style: none; }
+.shelf li { display: grid; justify-items: center; gap: 2px; text-align: center; }
+.shelf b { margin-top: 16px; font-size: 15.5px; font-weight: 650; }
+.shelf li:not([data-won]) b { color: var(--text-2); }
+.shelf span { font-size: 14px; line-height: 1.45; color: var(--muted); text-wrap: balance; }
+
+@media (max-width: 640px) {
+  .who { gap: 16px; margin-bottom: 28px; }
+  .who > svg { width: 72px; height: auto; }
+  .who h1 { font-size: 25px; }
+  .title { margin-top: 32px; }
+  .leagues { padding: 4px; }
+  .league { gap: 12px; padding: 12px; }
+  .league > svg:last-child { display: none; }
+  .league { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .shelf { grid-template-columns: 1fr 1fr; padding: 28px 8px 24px; }
+}

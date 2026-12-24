@@ -1,342 +1,274 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import Link from "next/link";
+import { useState, useTransition, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowDownLeft, ArrowUpRight, Handshake, X } from "lucide-react";
-import { OvrChip, PosBadge, SectionHead } from "@/components/ui/primitives";
+import { AlertTriangle, Check, ChevronDown } from "lucide-react";
+import { CrestMark, Shirt } from "@/components/ui/crest";
 import { useToast } from "@/components/ui/toast";
-import {
-  acceptCounterOffer,
-  respondToTransferOffer,
-  withdrawTransferOffer,
-} from "./offer-actions";
-import type { OfferView } from "@/lib/queries/offers";
+import { POS_FULL, fmtEUR } from "@/lib/utils";
 import type { Position } from "@/types";
+import type { OfferView } from "@/lib/queries/offers";
+import { acceptCounterOffer, respondToTransferOffer, withdrawTransferOffer } from "./offer-actions";
+import s from "./transfer.module.css";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
-/*
- * Tokens, not hex.
- *
- * This file was the odd one out: it carried its own literal palette while the
- * rest of the app styles from CSS variables. That meant the theme could not
- * reach it — "Kabul edildi" stayed at the dark-mode emerald and measured
- * 2.2:1 against a white page — and the accept buttons below used Tailwind's
- * `bg-emerald-500/90 text-black`, which is 1.04:1 in dark mode.
- */
-const STATUS_LABEL: Record<string, { text: string; color: string }> = {
-  pending: { text: "Bekliyor", color: "var(--warn)" },
-  accepted: { text: "Kabul edildi", color: "var(--emerald)" },
-  rejected: { text: "Reddedildi", color: "var(--danger)" },
-  countered: { text: "Karşı teklif", color: "var(--accent)" },
-  withdrawn: { text: "Geri çekildi", color: "var(--muted)" },
-  expired: { text: "Süresi doldu", color: "var(--muted)" },
+const STATUS: Record<string, { text: string; tone: string }> = {
+  pending: { text: "Cevap bekleniyor", tone: "even" },
+  accepted: { text: "Kabul edildi", tone: "good" },
+  rejected: { text: "Reddedildi", tone: "bad" },
+  countered: { text: "Karşı teklif geldi", tone: "gold" },
+  withdrawn: { text: "Geri çekildi", tone: "even" },
+  expired: { text: "Süresi doldu", tone: "even" },
 };
 
-function eur(n: number): string {
-  if (n >= 1_000_000) return `€${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `€${Math.round(n / 1_000)}K`;
-  return `€${n}`;
+/** "Değerinin %12 üstünde": the figure that decides a yes. */
+function versusValue(amount: number, value: number): { text: string; tone: string } {
+  if (value <= 0) return { text: "", tone: "even" };
+  const pct = Math.round((amount / value - 1) * 100);
+  if (Math.abs(pct) < 3) return { text: "tam değerinde", tone: "even" };
+  return pct > 0
+    ? { text: `değerinin %${pct} üstünde`, tone: "good" }
+    : { text: `değerinin %${-pct} altında`, tone: "bad" };
 }
-
-/**
- * Same container as the rest of the transfer page.
- *
- * This panel renders as a sibling of TransferUi, which sets its own
- * `maxWidth`/`padding`. The panel set neither, so "Transfer Teklifleri" was
- * pinned to the viewport edge while every row beneath it was inset — a
- * misalignment on desktop and, on a phone, text touching the glass.
- *
- * The literal string matters: app/globals.css tightens mobile padding by
- * matching serialized inline styles, and "20px 28px" is one of the forms it
- * looks for.
- */
-const PANEL_CONTAINER = {
-  maxWidth: 1400,
-  margin: "0 auto",
-  padding: "20px 28px",
-} as const;
 
 export default function OffersPanel({ offers }: { offers: OfferView[] }) {
   const [pending, startTransition] = useTransition();
   const [counterFor, setCounterFor] = useState<string | null>(null);
   const [counterValue, setCounterValue] = useState("");
-  const pushToast = useToast();
+  const toast = useToast();
 
-  const incoming = offers.filter(
-    (o) => o.direction === "in" && o.status === "pending",
-  );
-  const outgoing = offers.filter(
-    (o) => o.direction === "out" && (o.status === "pending" || o.status === "countered"),
-  );
-  const settled = offers.filter(
-    (o) => !["pending", "countered"].includes(o.status),
-  );
+  const incoming = offers.filter((o) => o.direction === "in" && o.status === "pending");
+  // A counter we sent sits with the other side; it used to vanish from this
+  // screen entirely, because only pending ones were listed.
+  const countered = offers.filter((o) => o.direction === "in" && o.status === "countered");
+  const outgoing = offers.filter((o) => o.direction === "out" && (o.status === "pending" || o.status === "countered"));
+  const settled = offers.filter((o) => !["pending", "countered"].includes(o.status));
 
-  function run(fn: () => Promise<{ ok: boolean; error?: string }>, okMsg: string) {
+  const run = (fn: () => Promise<{ ok: boolean; error?: string }>, done: string) =>
     startTransition(async () => {
       const res = await fn();
-      if (res.ok) pushToast({ title: okMsg, accent: "var(--emerald)" });
-      else
-        pushToast({
-          title: "İşlem başarısız",
-          body: res.error,
-          accent: "var(--danger)",
-        });
+      toast(
+        res.ok
+          ? { icon: <Check size={18} />, title: done, accent: "var(--emerald)" }
+          : { icon: <AlertTriangle size={18} />, title: "İşlem Başarısız", body: res.error, accent: "var(--danger)" },
+      );
+      if (res.ok) setCounterFor(null);
     });
-  }
 
   if (offers.length === 0) {
     return (
-      <section className="space-y-3" style={PANEL_CONTAINER}>
-        <SectionHead title="Transfer Teklifleri" />
-        <p className="rounded-xl border border-border bg-panel px-4 py-5 text-center text-[13px] text-muted">
-          Henüz teklif yok. Listede olmayan bir oyuncu için kulübüne doğrudan
-          teklif götürebilirsin — oyuncu sayfasındaki <strong>Teklif Yap</strong>{" "}
-          düğmesini kullan.
+      <div className={`glass ${s.nothing}`}>
+        <h2>Masada Teklif Yok</h2>
+        <p>
+          Satışta olmayan bir oyuncu için de kulübüne teklif götürebilirsin. Bir kulübün kadrosunu aç, oyuncuyu seç ve
+          Teklif Yap de.
         </p>
-      </section>
+        <div>
+          <Link href="/standings" className="btn btn-primary">
+            Kulüplere Bak
+          </Link>
+        </div>
+      </div>
     );
   }
 
   return (
-    <section className="space-y-4" style={PANEL_CONTAINER}>
-      <SectionHead
-        title="Transfer Teklifleri"
-        right={
-          <span className="font-mono text-[12px] text-muted">
-            {incoming.length} gelen · {outgoing.length} giden
-          </span>
-        }
-      />
-
+    <div className={s.offers}>
       {incoming.length > 0 && (
-        <div className="space-y-2">
-          <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-text-2">
-            <ArrowDownLeft size={12} /> Sana Gelen Teklifler
-          </h4>
+        <section>
+          <h2>Sana Gelenler</h2>
           <AnimatePresence initial={false}>
-            {incoming.map((o) => (
-              <motion.div
-                key={o.id}
-                layout
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.25, ease: EASE }}
-                className="rounded-xl border border-warn/30 bg-warn/5 p-3"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <PosBadge pos={o.playerPos as Position} size={22} />
-                  <span className="text-sm font-semibold text-text">
-                    {o.playerName}
-                  </span>
-                  <OvrChip ovr={o.playerOvr} size="sm" />
-                  <span className="text-[12px] text-muted">
-                    değeri {eur(o.playerValueEur)}
-                  </span>
-                </div>
-                <p className="mt-1.5 text-[13px] text-text-2">
-                  <strong className="text-text">{o.otherClubName}</strong>{" "}
-                  {eur(o.amountEur)} teklif ediyor.
-                </p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() =>
-                      run(
-                        () =>
-                          respondToTransferOffer({
-                            offerId: o.id,
-                            action: "accept",
-                          }),
-                        "Transfer tamamlandı",
-                      )
-                    }
-                    className="btn btn-sm btn-primary"
-                  >
-                    Kabul Et
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() =>
-                      run(
-                        () =>
-                          respondToTransferOffer({
-                            offerId: o.id,
-                            action: "reject",
-                          }),
-                        "Teklif reddedildi",
-                      )
-                    }
-                    className="btn btn-sm"
-                  >
-                    Reddet
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => {
-                      setCounterFor(counterFor === o.id ? null : o.id);
-                      setCounterValue(
-                        String(Math.round((o.playerValueEur * 1.3) / 1_000_000)),
-                      );
-                    }}
-                    className="btn btn-sm btn-outline"
-                  >
-                    Karşı Teklif
-                  </button>
-                </div>
-                {counterFor === o.id && (
-                  <div className="mt-2 flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      value={counterValue}
-                      onChange={(e) => setCounterValue(e.target.value)}
-                      aria-label="Karşı teklif, milyon euro"
-                      className="input t-mono"
-                      style={{ width: 96, padding: "6px 10px", fontSize: 13 }}
-                    />
-                    <span className="text-[12px] text-muted">milyon €</span>
+            {incoming.map((o) => {
+              const vs = versusValue(o.amountEur, o.playerValueEur);
+              return (
+                <motion.div
+                  key={o.id}
+                  layout
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.25, ease: EASE }}
+                >
+                  <Offer o={o} amount={o.amountEur} note={vs.text} tone={vs.tone} line={`${o.otherClubName} istiyor`}>
                     <button
                       type="button"
                       disabled={pending}
+                      className={`btn ${o === incoming[0] ? "btn-primary" : ""}`}
                       onClick={() =>
-                        run(
-                          () =>
-                            respondToTransferOffer({
-                              offerId: o.id,
-                              action: "counter",
-                              counterEur: Number(counterValue) * 1_000_000,
-                            }),
-                          "Karşı teklif gönderildi",
-                        )
+                        run(() => respondToTransferOffer({ offerId: o.id, action: "accept" }), "Transfer Tamamlandı")
                       }
-                      className="btn btn-sm btn-primary"
                     >
-                      Gönder
+                      Kabul Et
                     </button>
-                  </div>
-                )}
-              </motion.div>
-            ))}
+                    <button
+                      type="button"
+                      disabled={pending}
+                      aria-expanded={counterFor === o.id}
+                      className="btn"
+                      onClick={() => {
+                        setCounterFor(counterFor === o.id ? null : o.id);
+                        setCounterValue(String(Math.round((o.playerValueEur * 1.3) / 100_000) / 10));
+                      }}
+                    >
+                      Karşı Teklif
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pending}
+                      className="btn btn-ghost"
+                      onClick={() =>
+                        run(() => respondToTransferOffer({ offerId: o.id, action: "reject" }), "Teklif Reddedildi")
+                      }
+                    >
+                      Reddet
+                    </button>
+                    {counterFor === o.id && (
+                      <form
+                        className={s.counter}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          run(
+                            () =>
+                              respondToTransferOffer({
+                                offerId: o.id,
+                                action: "counter",
+                                counterEur: Math.round(Number(counterValue) * 1_000_000),
+                              }),
+                            "Karşı Teklif Gönderildi",
+                          );
+                        }}
+                      >
+                        <label className={s.money}>
+                          €
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min={0.1}
+                            step={0.1}
+                            value={counterValue}
+                            autoFocus
+                            aria-label="Karşı teklif, milyon euro"
+                            onChange={(e) => setCounterValue(e.target.value)}
+                          />
+                          M
+                        </label>
+                        <button type="submit" disabled={pending || !(Number(counterValue) > 0)} className="btn">
+                          Gönder
+                        </button>
+                      </form>
+                    )}
+                  </Offer>
+                </motion.div>
+              );
+            })}
           </AnimatePresence>
-        </div>
+        </section>
       )}
 
-      {outgoing.length > 0 && (
-        <div className="space-y-2">
-          <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-text-2">
-            <ArrowUpRight size={12} /> Gönderdiğin Teklifler
-          </h4>
+      {(outgoing.length > 0 || countered.length > 0) && (
+        <section>
+          <h2>Cevap Bekleyenler</h2>
           {outgoing.map((o) => (
-            <div
+            <Offer
               key={o.id}
-              className="rounded-xl border border-border bg-panel p-3"
+              o={o}
+              amount={o.counterEur ?? o.amountEur}
+              note={o.counterEur !== null ? `istiyorlar, teklifin ${fmtEUR(o.amountEur)}` : STATUS[o.status].text}
+              tone={o.counterEur !== null ? "gold" : "even"}
+              line={`${o.otherClubName} oyuncusu`}
+              message={o.message}
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <PosBadge pos={o.playerPos as Position} size={22} />
-                <span className="text-sm font-semibold text-text">
-                  {o.playerName}
-                </span>
-                <OvrChip ovr={o.playerOvr} size="sm" />
-                <span className="text-[12px] text-muted">
-                  {o.otherClubName}
-                </span>
-                <span
-                  className="ml-auto rounded-full px-2 py-0.5 text-[12px] font-semibold"
-                  style={{
-                    background: `color-mix(in oklab, ${STATUS_LABEL[o.status]?.color ?? "var(--muted)"} 14%, transparent)`,
-                    color: STATUS_LABEL[o.status]?.color ?? "var(--muted)",
-                  }}
-                >
-                  {STATUS_LABEL[o.status]?.text ?? o.status}
-                </span>
-              </div>
-              <p className="mt-1.5 text-[13px] text-text-2">
-                Teklifin: {eur(o.amountEur)}
-                {o.counterEur !== null && (
-                  <>
-                    {" · "}
-                    <span className="text-accent">
-                      İstenen: {eur(o.counterEur)}
-                    </span>
-                  </>
-                )}
-              </p>
-              {o.message && (
-                <p className="mt-1 text-[12px] italic text-muted">
-                  “{o.message}”
-                </p>
-              )}
-              <div className="mt-2 flex items-center gap-2">
-                {o.status === "countered" && o.counterEur !== null && (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() =>
-                      run(
-                        () => acceptCounterOffer({ offerId: o.id }),
-                        "Karşı teklif kabul edildi",
-                      )
-                    }
-                    className="btn btn-sm btn-primary"
-                  >
-                    <Handshake size={13} /> {eur(o.counterEur)} Öde
-                  </button>
-                )}
+              {o.status === "countered" && o.counterEur !== null && (
                 <button
                   type="button"
                   disabled={pending}
-                  onClick={() =>
-                    run(
-                      () => withdrawTransferOffer({ offerId: o.id }),
-                      "Teklif geri çekildi",
-                    )
-                  }
-                  className="btn btn-sm"
+                  className="btn"
+                  onClick={() => run(() => acceptCounterOffer({ offerId: o.id }), "Karşı Teklif Kabul Edildi")}
                 >
-                  <X size={13} /> Geri Çek
+                  {fmtEUR(o.counterEur)} Öde
                 </button>
-              </div>
-            </div>
+              )}
+              <button
+                type="button"
+                disabled={pending}
+                className="btn btn-ghost"
+                onClick={() => run(() => withdrawTransferOffer({ offerId: o.id }), "Teklif Geri Çekildi")}
+              >
+                Geri Çek
+              </button>
+            </Offer>
           ))}
-        </div>
+          {countered.map((o) => (
+            <Offer
+              key={o.id}
+              o={o}
+              amount={o.counterEur ?? o.amountEur}
+              note={`istedin, teklifleri ${fmtEUR(o.amountEur)}`}
+              tone="even"
+              line={`${o.otherClubName} düşünüyor`}
+            />
+          ))}
+        </section>
       )}
 
       {settled.length > 0 && (
-        <details className="group">
-          <summary className="cursor-pointer text-[13px] font-semibold text-text-2 transition hover:text-text">
-            Geçmiş ({settled.length})
+        <details className={s.fold} open={incoming.length + outgoing.length + countered.length === 0}>
+          <summary>
+            Sonuçlananlar
+            <ChevronDown size={18} strokeWidth={1.7} aria-hidden />
           </summary>
-          <ul className="mt-2 space-y-1">
+          <ul className={`glass ${s.list}`}>
             {settled.slice(0, 12).map((o) => (
-              <li
-                key={o.id}
-                className="flex items-center gap-2 rounded-lg bg-panel-2 px-2.5 py-1.5 text-[12px]"
-              >
-                <span className="text-text-2">{o.playerName}</span>
-                <span className="text-muted">{o.otherClubName}</span>
-                <span className="ml-auto font-mono text-muted">
-                  {eur(o.amountEur)}
-                </span>
-                <span
-                  className="rounded-full px-1.5 py-0.5 text-[12px] font-semibold"
-                  style={{
-                    background: `color-mix(in oklab, ${STATUS_LABEL[o.status]?.color ?? "var(--muted)"} 14%, transparent)`,
-                    color: STATUS_LABEL[o.status]?.color ?? "var(--muted)",
-                  }}
-                >
-                  {STATUS_LABEL[o.status]?.text ?? o.status}
-                </span>
+              <li key={o.id} className={s.plain}>
+                <CrestMark club={o.otherClubKit} size={26} />
+                <span>{o.playerName}</span>
+                <em>
+                  {STATUS[o.status]?.text ?? o.status}
+                </em>
+                <b>{fmtEUR(o.amountEur)}</b>
               </li>
             ))}
           </ul>
         </details>
       )}
-    </section>
+    </div>
+  );
+}
+
+function Offer({
+  o,
+  amount,
+  note,
+  tone,
+  line,
+  message,
+  children,
+}: {
+  o: OfferView;
+  amount: number;
+  note: string;
+  tone: string;
+  line: string;
+  message?: string | null;
+  children?: ReactNode;
+}) {
+  return (
+    <article className={`glass ${s.offer}`}>
+      <Shirt club={o.playerKit} number={o.playerNum} keeper={o.playerPos === "GK"} size={56} />
+      <div className={s.who}>
+        <Link href={`/player/${o.playerId}`}>{o.playerName}</Link>
+        <span>
+          {POS_FULL[o.playerPos as Position]}, {o.playerOvr} güç, {line}
+        </span>
+        {message && <q>{message}</q>}
+      </div>
+      <div className={s.price}>
+        <b>{fmtEUR(amount)}</b>
+        <span data-tone={tone}>{note}</span>
+      </div>
+      {children && <div className={s.offerActions}>{children}</div>}
+    </article>
   );
 }

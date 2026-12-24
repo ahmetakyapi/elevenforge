@@ -1,0 +1,153 @@
+/* Gazete kâğıdı: iki temada da aynı, renkler yalnız burada. */
+.paper {
+  --paper: #efe9dc; --ink: #1b1510; --ink-2: #453b2f; --ink-3: #64573f;
+  --rule: rgb(27 21 16 / 0.16); --red: #a51c1c;
+  --display: var(--font-manrope), "Arial Narrow", sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Georgia, "Times New Roman", serif;
+  border-radius: 18px;
+  overflow: clip;
+}
+.paper h2, .paper h3, .paper h4, .paper p, .paper ul, .paper ol, .paper figure, .paper blockquote { margin: 0; padding: 0; }
+.paper ul, .paper ol { list-style: none; }
+.paper .masthead { padding: 30px 48px 0; font-family: var(--display); font-size: 30px; font-weight: 800; letter-spacing: -0.05em; line-height: 1; }
+.masthead span { font-style: italic; color: var(--red); }
+
+/* Sayfa adları: açık sayfanın altı çizili, gazetenin iç başlığı gibi. */
+.tabs { display: flex; gap: 28px; margin: 12px 48px 0; border-bottom: 2px solid var(--ink); overflow-x: auto; scrollbar-width: none; }
+.tabs button { position: relative; flex: none; min-height: 48px; padding: 0; border: 0; background: none; color: var(--ink-3); font-family: var(--display); font-size: 15.5px; font-weight: 650; cursor: pointer; transition: color 150ms var(--ease); }
+.tabs button:hover { color: var(--ink); }
+.tabs button[aria-selected="true"] { color: var(--ink); }
+.tabs button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 0; height: 4px; background: var(--red); }
+.tabs button:focus-visible { outline-color: var(--red); outline-offset: -4px; }
+.sheet { padding: 36px 48px 52px; }
+
+/* ── Manşet ── */
+.lead { container-type: inline-size; }
+.lead h2 { font-family: var(--display); font-size: clamp(36px, calc(100cqi / (var(--len) * 0.68)), 104px); font-weight: 800; line-height: 1; letter-spacing: -0.055em; text-wrap: balance; }
+.lead > div { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 40px; margin-top: 28px; }
+.photo { display: flex; flex-direction: column; }
+.print { position: relative; flex: 1; min-height: 340px; overflow: clip; background: color-mix(in oklab, var(--spot) 45%, var(--paper)); }
+/* Yarım ton: gri resim, nokta ızgarasıyla çarpılıp sert kontrastla eşiklenir.
+   Dışarıdaki multiply siyah noktaları kulübün rengine basar. */
+.halftone { position: absolute; inset: 0; mix-blend-mode: multiply; filter: grayscale(1) contrast(9); background: radial-gradient(75% 90% at 42% 45%, #fff 20%, #8a8a8a 100%); }
+.halftone::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at center, #000, #fff 74%) 0 0 / 6px 6px; mix-blend-mode: overlay; }
+.halftone svg { position: absolute; }
+/* Koyu formalar tek leke olmasın diye baskıdan önce açılır. */
+.halftone svg { filter: brightness(1.75) contrast(0.85); }
+.front { left: 5%; top: 5%; transform: rotate(-7deg); }
+.back { right: -3%; top: 24%; transform: rotate(11deg); opacity: 0.6; }
+.score { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 18px; padding: 16px 0 0; font-family: var(--display); font-size: 17px; font-weight: 700; }
+.score span { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.score span:last-child { justify-content: flex-end; text-align: right; }
+.score svg { width: 34px; height: auto; }
+.score > b { font-size: 38px; font-weight: 800; letter-spacing: -0.05em; line-height: 1; font-variant-numeric: tabular-nums; }
+.photo figcaption { padding-top: 12px; font-size: 15px; line-height: 1.5; color: var(--ink-3); }
+.story { font-size: 17.5px; line-height: 1.65; color: var(--ink-2); }
+.story p + p { margin-top: 12px; }
+.paper .standfirst { margin-bottom: 16px; font-size: 23px; line-height: 1.32; font-weight: 700; color: var(--ink); }
+.drop::first-letter { float: left; font-family: var(--display); font-size: 3.35em; font-weight: 800; line-height: 0.8; padding: 0.07em 0.09em 0 0; }
+
+/* ── Bölümler ── */
+.section + .section, .lead + .section, .eleven + .pair, .section + .pair { margin-top: 44px; }
+.section > h3 { margin-bottom: 18px; font-family: var(--display); font-size: 25px; font-weight: 800; letter-spacing: -0.035em; line-height: 1.15; text-wrap: balance; }
+.section small { display: block; margin-top: 14px; font-size: 14.5px; font-style: italic; color: var(--ink-3); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 40px 48px; }
+.pair > .section { margin-top: 0; }
+
+.mine { display: flex; align-items: center; gap: 24px; padding-top: 20px; border-top: 1px solid var(--rule); }
+.mine > div { flex: 1; text-align: center; }
+.mine h4 { font-family: var(--display); font-size: 24px; font-weight: 800; letter-spacing: -0.035em; line-height: 1.2; }
+.mine p { margin: 6px auto 0; max-width: 60ch; font-size: 16.5px; line-height: 1.55; color: var(--ink-2); }
+
+.reports { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 40px; }
+.report { padding-top: 14px; border-top: 1px solid var(--rule); }
+.report h4 { font: inherit; }
+.report h4 > div { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 30px; font-size: 16.5px; color: var(--ink-3); }
+.report h4 b { font-family: var(--display); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.report h4 > div[data-won] { color: var(--ink); font-weight: 700; }
+.report p { margin-top: 8px; font-size: 15.5px; line-height: 1.5; color: var(--ink-2); }
+
+.next { columns: 3; column-gap: 40px; }
+.next li { break-inside: avoid; padding: 10px 0; border-top: 1px solid var(--rule); font-size: 16px; }
+.next li > div { display: flex; align-items: center; min-height: 28px; }
+.next svg + svg { margin-left: -6px; }
+.next b { margin-left: 11px; font-weight: 400; }
+.next li[data-mine] b { font-weight: 700; }
+.next p { margin-top: 4px; font-size: 15px; font-style: italic; line-height: 1.5; color: var(--ink-3); }
+
+/* ── On bir: mürekkeple çizilmiş saha ── */
+.eleven { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0 48px; }
+.pitch {
+  position: relative; display: flex; flex-direction: column; justify-content: space-around; gap: 10px; min-height: 520px; padding: 18px 8px 14px;
+  border: 2px solid var(--ink);
+  background:
+    radial-gradient(circle at 50% 0, transparent 66px, var(--ink) 66.5px 68px, transparent 68.5px),
+    linear-gradient(var(--ink), var(--ink)) 50% 100% / 46% 2px no-repeat,
+    repeating-linear-gradient(0deg, #cfd2ae 0 52px, #c5c9a2 52px 104px);
+}
+.pitch::before { content: ""; position: absolute; left: 24%; right: 24%; bottom: 0; height: 17%; border: 2px solid var(--ink); border-bottom: 0; opacity: 0.75; }
+.pitch > div { position: relative; display: flex; justify-content: space-around; }
+.pitch a { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 24%; color: var(--ink); text-align: center; text-decoration: none; font-family: var(--display); font-size: 14px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+.pitch a:hover span { text-decoration: underline; }
+.pitch a:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.pitch svg text { font-size: 17px; }
+
+.chart li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 42px; border-top: 1px solid var(--rule); font-size: 16px; }
+.chart b { font-family: var(--display); font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.chart li:first-child { font-weight: 700; }
+.best { display: flex; align-items: center; gap: 20px; }
+.best svg { flex: none; }
+.best h4 { font-family: var(--display); font-size: 24px; font-weight: 800; letter-spacing: -0.035em; }
+.best p { margin-top: 2px; font-size: 16.5px; line-height: 1.55; color: var(--ink-2); }
+
+.paper .byline { margin: -10px 0 18px; font-size: 16px; font-style: italic; color: var(--ink-3); }
+.prose { columns: 2; column-gap: 40px; font-size: 17px; line-height: 1.65; color: var(--ink-2); hyphens: auto; }
+.prose p + p { margin-top: 10px; }
+.rumours li { padding: 12px 0; border-top: 1px solid var(--rule); font-size: 16.5px; line-height: 1.5; }
+.quote { padding: 12px 0 !important; border-top: 1px solid var(--rule); }
+.quote blockquote { font-size: 17px; font-style: italic; line-height: 1.45; }
+.quote figcaption { margin-top: 4px; font-size: 14.5px; color: var(--ink-3); }
+.paper .fact { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--rule); font-size: 17px; line-height: 1.55; }
+
+/* ── Karne ── */
+.grades { columns: 3; column-gap: 40px; }
+.grades li { break-inside: avoid; display: flex; align-items: center; gap: 16px; min-height: 60px; border-top: 1px solid var(--rule); font-size: 14.5px; color: var(--ink-3); }
+.grades li > b { width: 34px; font-family: var(--display); font-size: 21px; font-weight: 800; color: var(--ink); }
+.grades b[data-grade="A"] { color: #1d5f35; }
+.grades b[data-grade="D"], .grades b[data-grade="F"] { color: var(--red); }
+.grades strong { display: block; font-size: 16px; font-weight: 400; color: var(--ink); }
+.grades li[data-human] strong { font-weight: 700; }
+.lines li { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 58px; border-top: 1px solid var(--rule); font-size: 14.5px; color: var(--ink-3); }
+.lines b { display: block; font-size: 16.5px; color: var(--ink); }
+.lines strong { font-family: var(--display); font-size: 16.5px; color: var(--ink); }
+.cards { font-size: 15.5px; text-align: right; }
+
+@media (max-width: 960px) {
+  .grades, .next { columns: 2; }
+  .reports { grid-template-columns: 1fr 1fr; }
+  .lead > div, .eleven { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+}
+@media (max-width: 640px) {
+  .paper { margin-inline: -16px; border-radius: 0; }
+  .paper .masthead { padding: 24px 16px 0; font-size: 26px; }
+  .tabs { margin: 8px 0 0; padding: 0 16px; gap: 22px; }
+  .sheet { padding: 26px 16px 40px; }
+  .lead > div { gap: 24px; margin-top: 20px; }
+  .print { min-height: 250px; }
+  .front { width: 270px; height: 270px; left: 0; top: 0; }
+  .back { width: 190px; height: 190px; right: -8%; }
+  .score { gap: 10px; font-size: 15.5px; }
+  .section > h3 { font-size: 23px; }
+  .reports { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .mine { gap: 14px; }
+  .grades, .next, .prose { columns: 1; }
+  .pitch { min-height: 460px; }
+  .pitch a { font-size: 13px; }
+  .pitch a svg { width: 46px; height: 46px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet { animation: turn 260ms var(--ease) both; }
+}
+@keyframes turn { from { opacity: 0; translate: 14px 0; } }

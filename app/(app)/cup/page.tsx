@@ -1,316 +1,187 @@
 import { LiveRefresh } from "@/components/dashboard-auto-refresh";
-import { PageHeader } from "@/components/craft/page-header";
-import { Trophy } from "lucide-react";
-import { Crest } from "@/components/ui/primitives";
-import { CupFollow } from "./cup-follow";
+import { SectionTitle } from "@/components/layout/section-title";
+import { CrestMark, type KitClub } from "@/components/ui/crest";
+import { CUP_RUNNER_UP_PRIZE_CENTS, CUP_WINNER_PRIZE_CENTS } from "@/lib/economy";
 import { requireLeagueContext } from "@/lib/session";
 import { loadCupBracket, type CupTie } from "@/lib/queries/cup";
+import { fmtEUR } from "@/lib/utils";
+import { CupFollow } from "./cup-follow";
+import { CupRounds } from "./cup-rounds";
+import { TrophyArt } from "./trophy";
+import s from "./cup.module.css";
 
 export const dynamic = "force-dynamic";
 
-const ROUND_LABEL: Record<number, string> = {
-  1: "Son 16",
-  2: "Çeyrek Final",
-  3: "Yarı Final",
-  4: "Final",
-};
+const ROUND_LABEL = ["Son 16", "Çeyrek Final", "Yarı Final", "Final"];
+const ROUND_TAB = ["Son 16", "Çeyrek", "Yarı Final", "Final"];
 
 export default async function CupPage() {
   const ctx = await requireLeagueContext();
-  const { ties, season } = await loadCupBracket(ctx);
-  const rounds: CupTie[][] = [[], [], [], []];
-  for (const t of ties) rounds[t.round - 1]?.push(t);
+  const { ties } = await loadCupBracket(ctx);
+  const me = ctx.club.id;
+  const rounds = [1, 2, 3, 4].map((r) => ties.filter((t) => t.round === r));
+  // The round being played: the first with an undecided tie, or the final.
+  const open = rounds.findIndex((r) => r.some((t) => t.winnerId === null));
+  const now = open === -1 ? 3 : open;
+  const final = rounds[3][0];
+  const prize = (cents: number) => fmtEUR(cents / 100);
+  const stage = (uid: string) =>
+    final && (
+      <div className={s.stage}>
+        <TrophyArt uid={uid} className={s.trophy} />
+        {(final.homeId || final.awayId) && <Tie t={final} me={me} />}
+        <p>
+          Şampiyona {prize(CUP_WINNER_PRIZE_CENTS)}, ikinciye {prize(CUP_RUNNER_UP_PRIZE_CENTS)}
+        </p>
+      </div>
+    );
 
   return (
-    <div
-      style={{
-        maxWidth: 1400,
-        margin: "0 auto",
-        padding: "20px 28px",
-      }}
-    >
+    <div className="page">
       <LiveRefresh intervalMs={60_000} />
-      <PageHeader
-        tone="var(--gold)"
-        icon={<Trophy size={24} strokeWidth={1.6} />}
-        title={<>Sezon {season} Kupası</>}
-        sub={
-          <>
-            Tek-eleme, 16 takım. Beraberlik halinde uzatma + penaltı (otomatik).
-          </>
-        }
-      />
+      <SectionTitle sub="Tek maç, kaybeden elenir" />
 
       {ties.length === 0 ? (
-        <div
-          style={{
-            padding: 32,
-            borderRadius: 12,
-            background: "var(--panel)",
-            border: "1px solid var(--border)",
-            textAlign: "center",
-            color: "var(--muted)",
-          }}
-        >
-          Bu sezon için kupa eşleşmesi yok.
-        </div>
+        <section className={`glass ${s.empty}`}>
+          <TrophyArt uid="empty" className={s.trophy} />
+          <h2>Kura Henüz Çekilmedi</h2>
+          <p>Ligde en az 16 kulüp olduğunda sezon başında kura çekilir ve eşleşmeler burada görünür.</p>
+        </section>
       ) : (
-        <CupFollow>
-        <div
-          data-cup-bracket
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(4, 1fr)",
-            gap: 26,
-            alignItems: "stretch",
-            // Eight ties at ~86px plus their gaps. Fixing the height is what
-            // lets every later round spread evenly across the same span, so a
-            // quarter-final sits level with the two ties that feed it.
-            minHeight: 8 * 86,
-          }}
-        >
-          {rounds.map((round, idx) => (
-            <RoundColumn
-              key={idx}
-              index={idx}
-              label={ROUND_LABEL[idx + 1] ?? `R${idx + 1}`}
-              ties={round}
-              ctxClubId={ctx.club.id}
-              isFinal={idx === rounds.length - 1}
+        <>
+          <MyTie ties={ties} me={me} myKit={{ color: ctx.club.color, color2: ctx.club.color2, short: ctx.club.shortName }} />
+          <CupFollow className={s.tree}>
+            {rounds.map((r, i) => (
+              <section key={i} className={s.col}>
+                <h2 data-now={i === now || undefined}>
+                  {ROUND_LABEL[i]} <span>{r[0]?.dateLabel}</span>
+                </h2>
+                {i === 3 ? (
+                  stage("tree")
+                ) : (
+                  <ol>
+                    {r.map((t) => (
+                      <li key={t.id} data-first={i === 0 || undefined}>
+                        <Tie t={t} me={me} />
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+            ))}
+          </CupFollow>
+          <div className={s.mobile}>
+            <CupRounds
+              initial={now}
+              rounds={rounds.map((r, i) => ({
+                label: ROUND_TAB[i],
+                content:
+                  i === 3 ? (
+                    stage("tab")
+                  ) : r.some((t) => t.homeId || t.awayId) ? (
+                    r.map((t) => <Tie key={t.id} t={t} me={me} />)
+                  ) : (
+                    <p className={s.later}>{r[0]?.dateLabel}. Eşleşmeler önceki tur bitince belli olur.</p>
+                  ),
+              }))}
             />
-          ))}
-        </div>
-        </CupFollow>
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-/*
- * Final sütununun boşluğu kupanın sahnesi: altın ışık havuzunun içinde
- * çizgiyle çizilmiş kupa, altında ödül. Final oynanınca ışık güçlenir.
- */
-function TrophyStage({ decided }: { decided: boolean }) {
+/** One line that answers "what does the cup mean for me right now". */
+function MyTie({ ties, me, myKit }: { ties: CupTie[]; me: string; myKit: KitClub }) {
+  const mine = ties.filter((t) => t.homeId === me || t.awayId === me);
+  const last = mine[mine.length - 1];
+  let title = "Bu Sezon Kupada Değilsin";
+  let body = "Kurada 16 takımın arasına giremedin. Eşleşmeleri buradan izleyebilirsin.";
+  let rival: KitClub | null = null;
+  if (last) {
+    const home = last.homeId === me;
+    const rivalName = home ? last.awayName : last.homeName;
+    const color = home ? last.awayColor : last.homeColor;
+    if (color) {
+      rival = {
+        color,
+        color2: (home ? last.awayColor2 : last.homeColor2) ?? color,
+        short: (home ? last.awayShort : last.homeShort) ?? "",
+      };
+    }
+    const label = ROUND_LABEL[last.round - 1];
+    const score = `${last.homeScore}-${last.awayScore}`;
+    if (last.winnerId === null) {
+      title = rivalName ? `${label} Rakibin ${rivalName}` : `${label} Rakibini Bekliyorsun`;
+      body = `${last.dateLabel}, ${home ? "kendi sahanda" : "deplasmanda"}`;
+    } else if (last.winnerId === me) {
+      title = last.round === 4 ? "Kupa Senin" : `${label} Turunu Geçtin`;
+      body = last.round === 4 ? `Finalde ${rivalName} karşısında ${score}.` : `${rivalName} maçı ${score} bitti. Sıradaki rakibin bekleniyor.`;
+    } else {
+      title = last.round === 4 ? "Finalde Kaybettin" : `${label} Turunda Elendin`;
+      body = `${rivalName} maçı ${score} bitti.`;
+    }
+  }
   return (
-    <div className="trophy-stage" data-decided={decided || undefined} aria-hidden>
-      <svg viewBox="0 0 120 140" className="trophy-art">
-        <path d="M34 18h52v26a26 26 0 0 1-52 0z" />
-        <path d="M34 26H18a14 14 0 0 0 16 22M86 26h16a14 14 0 0 1-16 22" />
-        <path d="M60 70v22M46 92h28l4 14H42z" />
-        <path d="M36 118h48" />
-        <path className="trophy-shine" d="M44 26v14a16 16 0 0 0 8 13" />
-      </svg>
-      <span className="trophy-prize t-mono">€15M</span>
-      <span className="t-caption">Kupa ödülü + prestij</span>
-    </div>
-  );
-}
-
-function RoundColumn({
-  label,
-  ties,
-  ctxClubId,
-  isFinal,
-  index,
-}: {
-  index: number;
-  label: string;
-  ties: CupTie[];
-  ctxClubId: string;
-  isFinal: boolean;
-}) {
-  return (
-    <div
-      className="cup-col"
-      data-final={isFinal || undefined}
-      style={{ display: "flex", flexDirection: "column", ["--col" as string]: index }}
-    >
-      <span
-        className="t-label"
-        style={{
-          textAlign: "center",
-          marginBottom: 14,
-          color: isFinal ? "var(--gold)" : undefined,
-        }}
-      >
-        {label}
-      </span>
-      <div
-        className="cup-round"
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-around",
-          flex: 1,
-        }}
-      >
-        {isFinal && <TrophyStage decided={ties[0]?.winnerId != null} />}
-        {ties.map((t) => (
-          <Tie key={t.id} t={t} ctxClubId={ctxClubId} isFinal={isFinal} />
-        ))}
+    <section className={`glass ${s.mine}`}>
+      <CrestMark club={rival ?? myKit} size={52} />
+      <div>
+        <h2>{title}</h2>
+        <p>{body}</p>
       </div>
-    </div>
+    </section>
   );
 }
 
-function Tie({
-  t,
-  ctxClubId,
-  isFinal,
-}: {
-  t: CupTie;
-  ctxClubId: string;
-  isFinal: boolean;
-}) {
-  const youInTie = t.homeId === ctxClubId || t.awayId === ctxClubId;
-  const decided = t.winnerId !== null;
-  return (
-    <div
-      className="cup-tie"
-      data-decided={decided || undefined}
-      data-you={youInTie || undefined}
-      data-clubs={[t.homeId, t.awayId].filter(Boolean).join(" ")}
-      style={{
-        position: "relative",
-        background: youInTie
-          ? "color-mix(in oklab, var(--accent) 14%, var(--panel))"
-          : isFinal && decided
-            ? "linear-gradient(150deg, color-mix(in oklab, var(--gold) 18%, var(--panel)), var(--panel))"
-            : "var(--panel)",
-        border: youInTie
-          ? "1px solid color-mix(in oklab, var(--accent) 50%, var(--border))"
-          : isFinal
-            ? "1px solid color-mix(in oklab, var(--gold) 35%, var(--border))"
-            : "1px solid var(--border)",
-        borderRadius: 12,
-        padding: "10px 12px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 5,
-      }}
-    >
-      <Side
-        clubId={t.homeId}
-        name={t.homeName}
-        short={t.homeShort}
-        color={t.homeColor}
-        color2={t.homeColor2}
-        score={t.homeScore}
-        isWinner={decided && t.winnerId === t.homeId}
-        isLoser={decided && t.winnerId !== t.homeId}
-        isYou={t.homeId === ctxClubId}
-      />
-      <Side
-        clubId={t.awayId}
-        name={t.awayName}
-        short={t.awayShort}
-        color={t.awayColor}
-        color2={t.awayColor2}
-        score={t.awayScore}
-        isWinner={decided && t.winnerId === t.awayId}
-        isLoser={decided && t.winnerId !== t.awayId}
-        isYou={t.awayId === ctxClubId}
-      />
-    </div>
-  );
-}
-
-function Side({
-  clubId,
-  name,
-  short,
-  color,
-  color2,
-  score,
-  isWinner,
-  isLoser,
-  isYou,
-}: {
-  clubId: string | null;
+type SideData = {
+  id: string | null;
   name: string | null;
-  short: string | null;
-  color: string | null;
-  color2: string | null;
+  kit: KitClub | null;
   score: number | null;
-  isWinner: boolean;
-  isLoser: boolean;
-  isYou: boolean;
-}) {
+};
+
+const sideOf = (t: CupTie, which: "home" | "away"): SideData => {
+  const color = which === "home" ? t.homeColor : t.awayColor;
+  return {
+    id: which === "home" ? t.homeId : t.awayId,
+    name: which === "home" ? t.homeName : t.awayName,
+    kit: color
+      ? {
+          color,
+          color2: (which === "home" ? t.homeColor2 : t.awayColor2) ?? color,
+          short: (which === "home" ? t.homeShort : t.awayShort) ?? "",
+        }
+      : null,
+    score: which === "home" ? t.homeScore : t.awayScore,
+  };
+};
+
+function Tie({ t, me }: { t: CupTie; me: string }) {
+  const sides = [sideOf(t, "home"), sideOf(t, "away")];
+  if (!sides[0].id && !sides[1].id) {
+    return (
+      <p className={s.wait}>
+        <span className="sr-only">Henüz belli değil</span>
+      </p>
+    );
+  }
   return (
     <div
-      data-club={clubId ?? undefined}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        // A knocked-out club stays legible but stops competing for attention
-        // with the one that went through — the bracket should read as a
-        // narrowing field, which a uniform list of names cannot.
-        opacity: !name ? 0.45 : isLoser ? 0.5 : 1,
-        fontWeight: isWinner ? 700 : 500,
-      }}
+      className={`glass ${s.tie}`}
+      data-you={sides.some((x) => x.id === me) || undefined}
+      data-clubs={sides.map((x) => x.id).filter(Boolean).join(" ")}
     >
-      {clubId && color ? (
-        <Crest
-          clubId={clubId}
-          size={20}
-          club={{ color, color2: color2 ?? color, short: short ?? "" }}
-        />
-      ) : (
-        // An undecided slot is waiting on a result, not missing data. A
-        // dashed outline read as a rendering fault; a muted question mark
-        // reads as "to be confirmed", which is what it is.
-        <span
-          className="t-mono"
-          aria-label="Henüz belli değil"
-          style={{
-            width: 20,
-            height: 20,
-            minWidth: 20,
-            borderRadius: 6,
-            flexShrink: 0,
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: 12,
-            fontWeight: 700,
-            color: "var(--muted-2)",
-            background: "color-mix(in oklab, var(--muted) 12%, transparent)",
-          }}
-        >
-          ?
-        </span>
-      )}
-      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13 }}>
-        {name ?? "—"}
-        {isYou && (
-          <span
-            style={{
-              marginLeft: 6,
-              fontSize: 11.5,
-              fontWeight: 700,
-              padding: "1px 5px",
-              borderRadius: 3,
-              background: "color-mix(in oklab, var(--accent) 30%, transparent)",
-              color: "var(--accent)",
-            }}
-          >
-            Sen
-          </span>
-        )}
-      </span>
-      <span
-        className="t-mono"
-        style={{
-          fontSize: 13,
-          minWidth: 18,
-          textAlign: "right",
-          fontWeight: isWinner ? 800 : 600,
-          color: isWinner ? "var(--emerald)" : undefined,
-        }}
-      >
-        {score === null ? "—" : score}
-      </span>
+      {sides.map((side, i) => {
+        const won = t.winnerId !== null && t.winnerId === side.id;
+        return (
+          <div key={i} className={s.side} data-club={side.id ?? undefined} data-lost={(t.winnerId !== null && !won) || undefined}>
+            {side.kit ? <CrestMark club={side.kit} size={24} /> : <i />}
+            <span>{side.name ?? "Rakibi bekleniyor"}</span>
+            {side.score !== null && <b>{side.score}</b>}
+          </div>
+        );
+      })}
     </div>
   );
 }

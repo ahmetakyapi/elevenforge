@@ -10,27 +10,11 @@ import {
   FRIENDLY_COST_CENTS,
   FRIENDLY_DAILY_CAP,
 } from "@/lib/progression";
-import { autoLineup } from "@/lib/lineup";
 import { clubs, feedEvents, friendlies, players } from "@/lib/schema";
 import { parseStaffJson } from "@/lib/staff";
 import { requireLeagueContext } from "@/lib/session";
 import { uuidSchema, validate } from "@/lib/validation";
 import { TRAINABLE } from "@/lib/attributes";
-
-/**
- * The shapes the tactic board offers. Kept in step with ALLOWED_FORMATIONS in
- * app/(app)/tactic/actions.ts — a formation this accepts but that board does
- * not would leave the club in a state its own tactic screen cannot display.
- */
-const ALLOWED_FORMATIONS = [
-  "4-3-3",
-  "4-4-2",
-  "4-2-3-1",
-  "3-5-2",
-  "5-3-2",
-  "4-1-4-1",
-] as const satisfies readonly string[];
-
 
 /**
  * Toggle a player into / out of training mode.
@@ -247,40 +231,3 @@ export async function setTrainingFocus(input: {
   return { ok: true as const };
 }
 
-/**
- * Change formation from the squad screen, and re-arrange the eleven for it.
- *
- * Changing shape used to mean leaving the squad, opening the tactic board,
- * picking a formation, dragging eleven names into the right slots and saving.
- * That is the correct place to do it CAREFULLY — but it is far too much
- * ceremony for "try a back three", which is a thing a manager wants to do in
- * one tap and undo in another.
- *
- * So this does both halves at once: it sets the formation AND writes a team
- * sheet that actually fits it, using the same `autoLineup` the AI managers
- * use. Setting the formation alone would have been worse than nothing — the
- * saved XI would still be the old shape's eleven, and the resolver would keep
- * fielding a back four inside a 3-5-2.
- */
-export async function setFormationQuick(formation: string) {
-  const ctx = await requireLeagueContext();
-  if (!(ALLOWED_FORMATIONS as readonly string[]).includes(formation)) {
-    return { ok: false as const, error: "Geçersiz diziliş." };
-  }
-
-  const squad = await db
-    .select()
-    .from(players)
-    .where(eq(players.clubId, ctx.club.id));
-  const lineup = autoLineup(squad, formation);
-
-  await db
-    .update(clubs)
-    .set({ formation, lineupJson: JSON.stringify(lineup) })
-    .where(eq(clubs.id, ctx.club.id));
-
-  revalidatePath("/squad");
-  revalidatePath("/tactic");
-  revalidatePath("/dashboard");
-  return { ok: true as const, formation, xiCount: lineup.xi.length };
-}

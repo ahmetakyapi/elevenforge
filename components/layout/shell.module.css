@@ -1,0 +1,102 @@
+/* Uygulama kabuğu: gezinme içerikten bir ton geride durur. */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: color-mix(in oklab, var(--bg) 88%, transparent);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.barInner { width: min(var(--page), 100% - 48px); height: 64px; margin: 0 auto; display: flex; align-items: center; gap: 16px; }
+.logo { display: flex; min-height: 44px; align-items: center; text-decoration: none; }
+.nav { display: flex; gap: 2px; margin: 0 auto 0 24px; }
+.nav a { position: relative; isolation: isolate; display: flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 10px; color: var(--muted); font-size: 14.5px; font-weight: 600; text-decoration: none; transition: color 150ms; }
+.nav a:hover, .nav a[aria-current] { color: var(--text); }
+.pill { position: absolute; inset: 2px 0; z-index: -1; border-radius: 10px; background: color-mix(in oklab, var(--text) 8%, transparent); view-transition-name: nav-pill; }
+.money { display: flex; align-items: center; min-height: 44px; padding: 0 6px; color: var(--text-2); font-size: 14.5px; font-weight: 700; font-variant-numeric: tabular-nums; text-decoration: none; }
+.money:hover { color: var(--text); }
+
+.menuRoot { position: relative; }
+.trigger { min-width: 44px; height: 44px; padding: 0 4px; border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; transition: background 150ms, color 150ms, scale 150ms; }
+.trigger:hover, .trigger[aria-expanded="true"] { background: color-mix(in oklab, var(--text) 8%, transparent); color: var(--text); }
+.trigger:active { scale: 0.97; }
+.triggerWide { display: flex; align-items: center; gap: 6px; }
+.triggerPhone { display: none; }
+.scrim { display: none; }
+.menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 288px;
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 18px;
+  --panel-2: color-mix(in oklab, var(--text) 9%, var(--raised));
+  --panel-hover: color-mix(in oklab, var(--text) 13%, var(--raised));
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  outline: none;
+  transform-origin: 100% 0;
+  animation: pop 180ms var(--ease);
+}
+@keyframes pop { from { opacity: 0; scale: 0.96; } }
+.league { width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px; border: 0; border-radius: 12px; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.league:not(:disabled):hover { background: var(--panel-hover); }
+.league:disabled { cursor: default; }
+.league b { display: block; font-size: 15px; font-weight: 700; }
+.league small { font-size: 13px; color: var(--muted); }
+.links { display: grid; margin-top: 4px; }
+.links a, .out { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--text-2); font-size: 14.5px; font-weight: 600; text-decoration: none; cursor: pointer; transition: background 150ms, color 150ms; }
+.links a:hover, .links a[aria-current] { background: var(--panel-hover); color: var(--text); }
+.links svg { color: var(--muted); }
+.links em { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; color: var(--muted); }
+.prefs { display: grid; gap: 14px; margin: 8px 12px 10px; padding-top: 16px; border-top: 1px solid var(--border); }
+.out { color: var(--danger); }
+.out:hover { background: color-mix(in oklab, var(--danger) 10%, transparent); }
+
+.dock { display: none; }
+
+@media (max-width: 899px) {
+  /* Bulanıklık, alttan açılan menünün sabit konumunu çubuğa hapsederdi. */
+  .bar { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .bar:has([aria-expanded="true"]) { z-index: 60; }
+  .barInner { width: calc(100% - 32px); height: 56px; }
+  .nav, .money, .triggerWide { display: none; }
+  .triggerPhone { display: block; margin: auto; }
+  .trigger { margin-right: -10px; color: var(--text-2); }
+  .logo { margin-right: auto; }
+  .scrim { display: block; position: fixed; inset: 0; height: 100dvh; z-index: 59; background: rgb(0 0 0 / 0.5); animation: fade 200ms; }
+  .menu {
+    position: fixed;
+    inset: auto 0 0;
+    top: auto;
+    width: auto;
+    max-height: 88dvh;
+    padding: 12px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-radius: 24px 24px 0 0;
+    animation: sheet 280ms var(--ease);
+  }
+  .links a, .out { min-height: 48px; font-size: 16px; }
+  .dock {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: color-mix(in oklab, var(--bg) 94%, transparent);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    border-top: 1px solid var(--border);
+  }
+  .dock a { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 52px; color: var(--muted); font-size: 12px; font-weight: 600; text-decoration: none; transition: color 150ms; }
+  .dock a[aria-current] { color: var(--text); }
+  .dock a[aria-current] svg { color: var(--accent); }
+}
+@keyframes fade { from { opacity: 0; } }
+@keyframes sheet { from { translate: 0 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .menu, .scrim { animation: none; }
+}

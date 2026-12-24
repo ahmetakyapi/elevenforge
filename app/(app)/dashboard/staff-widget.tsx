@@ -1,36 +1,42 @@
 "use client";
 
-import { ClipboardList, HeartPulse, Search } from "lucide-react";
+import { ClipboardList, HeartPulse, Search, TriangleAlert, UserCheck, UserMinus, Users } from "lucide-react";
 import { useState, useTransition } from "react";
 import { useToast } from "@/components/ui/toast";
 import { hireStaff, fireStaff } from "./staff-actions";
 import {
-  STAFF,
   parseStaffJson,
   staffByRole,
   type StaffRole,
 } from "@/lib/staff";
+import { Dialog } from "./dialog";
+import { TaskRow } from "./task-row";
+import { Stars } from "./stars";
+import s from "./decisions.module.css";
 
-const ROLE_META: Record<StaffRole, { label: string; Icon: typeof ClipboardList; tint: string }> = {
+const fmtM = (cents: number) => `€${+(cents / 100_000_000).toFixed(1).replace(".", ",")}M`;
+
+const ROLE_META: Record<StaffRole, { label: string; effect: string; Icon: typeof ClipboardList }> = {
   headCoach: {
     label: "Başantrenör",
+    effect: "Takımın moralini yükseltir",
     Icon: ClipboardList,
-    tint: "var(--indigo)",
   },
   physio: {
     label: "Fizyoterapist",
+    effect: "Sakatlık riskini azaltır",
     Icon: HeartPulse,
-    tint: "var(--emerald)",
   },
   scout: {
     label: "Baş Kaşif",
+    effect: "Keşiften daha çok aday getirir",
     Icon: Search,
-    tint: "var(--accent)",
   },
 };
 
 export function StaffWidget({ staffJson }: { staffJson: string | null }) {
   const current = parseStaffJson(staffJson);
+  const [open, setOpen] = useState(false);
   const [openRole, setOpenRole] = useState<StaffRole | null>(null);
   const [pending, startTransition] = useTransition();
   const toast = useToast();
@@ -40,7 +46,7 @@ export function StaffWidget({ staffJson }: { staffJson: string | null }) {
       const res = await hireStaff({ staffId: id });
       if (!res.ok) {
         toast({
-          icon: "⚠",
+          icon: <TriangleAlert size={18} />,
           title: "İşe alınamadı",
           body: res.error,
           accent: "var(--danger)",
@@ -48,190 +54,86 @@ export function StaffWidget({ staffJson }: { staffJson: string | null }) {
         return;
       }
       setOpenRole(null);
-      toast({ icon: "🤝", title: "Anlaşıldı", body: "Yeni personel kadronda.", accent: "var(--emerald)" });
+      toast({ icon: <UserCheck size={18} />, title: "Anlaşıldı", body: "Yeni personel kadronda.", accent: "var(--emerald)" });
     });
   };
 
   const fire = (role: StaffRole) => {
     startTransition(async () => {
-      await fireStaff({ role });
-      toast({ icon: "👋", title: "Yola devam", body: "Slot boşaldı.", accent: "var(--muted)" });
+      const res = await fireStaff({ role });
+      if (!res.ok) {
+        toast({ icon: <TriangleAlert size={18} />, title: "Gönderilemedi", body: res.error, accent: "var(--danger)" });
+        return;
+      }
+      toast({ icon: <UserMinus size={18} />, title: "Yollar ayrıldı", body: "Yerine yenisini alabilirsin.", accent: "var(--muted)" });
     });
   };
 
-  return (
-    <div
-      style={{
-        padding: "14px 16px",
-        borderRadius: 12,
-        background: "color-mix(in oklab, var(--panel-2) 60%, transparent)",
-        border: "1px solid var(--border)",
-      }}
-    >
-      <span className="t-label">
-        Teknik Kadro
-      </span>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginTop: 10 }}>
-        {(["headCoach", "physio", "scout"] as const).map((role) => {
-          const meta = ROLE_META[role];
-          const member = current[role];
-          return (
-            <div
-              key={role}
-              style={{
-                padding: 10,
-                borderRadius: 8,
-                background: "var(--panel)",
-                border: "1px solid var(--border)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <meta.Icon size={14} strokeWidth={1.6} style={{ color: meta.tint }} />
-                <span style={{ fontSize: 12, color: "var(--muted)" }}>{meta.label}</span>
-              </div>
-              {member ? (
-                <>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{member.name}</div>
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                    T{member.tier} · sezonluk
-                  </div>
-                  <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      style={{ flex: 1, padding: "4px 8px", fontSize: 12 }}
-                      onClick={() => setOpenRole(role)}
-                      disabled={pending}
-                    >
-                      Değiş
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      style={{ padding: "4px 8px", fontSize: 12 }}
-                      onClick={() => fire(role)}
-                      disabled={pending}
-                    >
-                      Kov
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{
-                    marginTop: 4,
-                    width: "100%",
-                    justifyContent: "center",
-                    fontSize: 12,
-                    background: `color-mix(in oklab, ${meta.tint} 14%, transparent)`,
-                    color: meta.tint,
-                  }}
-                  onClick={() => setOpenRole(role)}
-                  disabled={pending}
-                >
-                  İşe Al
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
+  const roles = ["headCoach", "physio", "scout"] as const;
+  const empty = roles.filter((r) => !current[r]).length;
+  const close = () => {
+    setOpen(false);
+    setOpenRole(null);
+  };
 
-      {openRole && (
-        <div
-          onClick={() => !pending && setOpenRole(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,.6)",
-            backdropFilter: "blur(4px)",
-            zIndex: 100,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
+  return (
+    <>
+      <TaskRow
+        Icon={Users}
+        title="Teknik Kadro"
+        note={empty > 0 ? `${empty} görev boş` : roles.map((r) => current[r]?.name).join(", ")}
+        waiting={empty > 0}
+        onOpen={() => setOpen(true)}
+      />
+      {open && (
+        <Dialog
+          key={openRole ?? "roles"}
+          title={openRole ? `${ROLE_META[openRole].label} Adayları` : "Teknik Kadro"}
+          sub={openRole ? "Tek seferlik ödeme, sözleşme sezon sonunda biter." : undefined}
+          onBack={openRole ? () => setOpenRole(null) : undefined}
+          onClose={close}
+          locked={pending}
         >
-          <div data-no-reveal
-            data-modal
-            data-modal-panel
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "var(--panel)",
-              border: "1px solid var(--border)",
-              borderRadius: 16,
-              padding: 24,
-              maxWidth: 720,
-              width: "100%",
-              maxHeight: "85vh",
-              overflow: "auto",
-            }}
-          >
-            <div className="t-h2">
-              {ROLE_META[openRole].label} Adayları
-            </div>
-            <div style={{ color: "var(--muted)", fontSize: 13, marginTop: 4 }}>
-              İşe alınacak kişiyi seç
-            </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr 1fr",
-                gap: 10,
-                marginTop: 14,
-              }}
-            >
-              {staffByRole(openRole).map((s) => (
-                <div
-                  key={s.id}
-                  style={{
-                    padding: 12,
-                    borderRadius: 10,
-                    background:
-                      s.tier === 3
-                        ? "color-mix(in oklab, var(--gold) 14%, transparent)"
-                        : s.tier === 2
-                          ? "color-mix(in oklab, var(--indigo) 14%, transparent)"
-                          : "color-mix(in oklab, var(--muted) 14%, transparent)",
-                    border: "1px solid var(--border)",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ fontWeight: 600 }}>{s.name}</span>
-                    <span className="t-mono" style={{ fontSize: 12 }}>
-                      T{s.tier}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-                    {s.bio}
-                  </div>
-                  <div style={{ fontSize: 12, marginTop: 6 }}>
-                    €{(s.hireCostCents / 100 / 1_000_000).toFixed(1)}M · tek
-                    seferlik, sezon sonunda sözleşme biter
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    style={{ marginTop: 8, width: "100%", justifyContent: "center" }}
-                    disabled={pending}
-                    onClick={() => hire(s.id)}
-                  >
-                    İmzala
-                  </button>
-                </div>
-              ))}
-            </div>
+          <div className={s.rows}>
+            {openRole
+              ? staffByRole(openRole).map((m) => {
+                  const hired = current[openRole]?.id === m.id;
+                  return (
+                    <div key={m.id} className={s.row}>
+                      <div>
+                        <b>{m.name} <Stars tier={m.tier} /></b>
+                        <p>{m.bio.replaceAll(" — ", ": ")}</p>
+                      </div>
+                      <button type="button" className="btn" disabled={pending || hired} onClick={() => hire(m.id)}>
+                        {hired ? "Görevde" : `Anlaş, ${fmtM(m.hireCostCents)}`}
+                      </button>
+                    </div>
+                  );
+                })
+              : roles.map((role) => {
+                  const meta = ROLE_META[role];
+                  const member = current[role];
+                  return (
+                    <div key={role} className={s.row}>
+                      <meta.Icon size={20} strokeWidth={1.6} aria-hidden />
+                      <div>
+                        <b>{member ? member.name : meta.label}</b>
+                        <p>{member ? meta.label : meta.effect}</p>
+                      </div>
+                      {member && (
+                        <button type="button" className="btn btn-ghost" onClick={() => fire(role)} disabled={pending}>
+                          Gönder
+                        </button>
+                      )}
+                      <button type="button" className="btn" onClick={() => setOpenRole(role)} disabled={pending}>
+                        {member ? "Değiştir" : "Adayları Gör"}
+                      </button>
+                    </div>
+                  );
+                })}
           </div>
-        </div>
+        </Dialog>
       )}
-    </div>
+    </>
   );
 }
-
-// Avoid unused-import warning
-void STAFF;

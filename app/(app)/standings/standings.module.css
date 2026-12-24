@@ -1,0 +1,37 @@
+.table { padding: 8px; }
+.table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15.5px; font-variant-numeric: tabular-nums; }
+.table th { height: 44px; padding: 0 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.table abbr { text-decoration: none; }
+.table td { height: 52px; padding: 0 8px; color: var(--text-2); }
+.table th, .table td { width: 60px; text-align: center; }
+.table .team { width: auto; padding: 0; text-align: left; }
+.table th.team { padding-left: 38px; }
+.team a { display: flex; align-items: center; gap: 14px; height: 52px; color: var(--text); font-weight: 600; text-decoration: none; }
+.team a:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.team span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table tbody tr:hover td, .table tr[data-me] td { background: var(--panel-2); }
+.table td:first-child { border-radius: 12px 0 0 12px; }
+.table td:last-child { border-radius: 0 12px 12px 0; }
+/* Yükselme ve düşme: sıranın solunda ince bir işaret */
+.table td.rank { position: relative; color: var(--muted); }
+.table tr[data-zone] .rank::before { content: ""; position: absolute; left: 6px; top: 17px; width: 3px; height: 18px; border-radius: 2px; background: var(--emerald); }
+.table tr[data-zone="down"] .rank::before { background: var(--danger); }
+.table td.pts { font-size: 17px; font-weight: 700; color: var(--text); }
+.table .form { width: 130px; }
+.form span { display: inline-flex; gap: 6px; vertical-align: middle; }
+.form i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted-2); opacity: 0.55; }
+.form i[data-r="W"] { background: var(--emerald); opacity: 1; }
+.form i[data-r="L"] { background: var(--danger); opacity: 1; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 18px 0 0; padding: 0 14px; font-size: 14.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 10px; }
+.legend span::before { content: ""; width: 3px; height: 16px; border-radius: 2px; background: var(--emerald); }
+.legend span[data-zone="down"]::before { background: var(--danger); }
+
+@media (max-width: 760px) {
+  .wide { display: none; }
+  .table { padding: 4px; }
+  .table th, .table td { width: 42px; padding: 0 4px; }
+  .table th.team { padding-left: 34px; }
+  .team a { gap: 10px; }
+}

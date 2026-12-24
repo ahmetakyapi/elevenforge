@@ -45,12 +45,12 @@ export type JoinableClub = {
 /** Board expectation, phrased the way the club would phrase it. */
 function expectationFor(division: number, prestige: number): string {
   if (division === 2) {
-    return prestige >= 26 ? "Küme çıkma yarışı" : "Ligde kal, kadroyu kur";
+    return prestige >= 26 ? "Yükselme yarışı" : "Kadroyu kurma sezonu";
   }
   if (prestige >= 78) return "Şampiyonluk bekleniyor";
-  if (prestige >= 60) return "İlk dörde gir";
+  if (prestige >= 60) return "İlk 4 bekleniyor";
   if (prestige >= 40) return "Orta sıra yeterli";
-  return "Küme düşme, sonra düşün";
+  return "Kümede kalmak yeterli";
 }
 
 export async function loadJoinableClubs(

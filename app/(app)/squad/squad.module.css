@@ -1,0 +1,111 @@
+.work { display: grid; grid-template-columns: 1fr 1fr; padding: 8px; }
+
+/* ── Araç satırı ─────────────────────────────────────────────── */
+.toolbar { display: flex; align-items: center; gap: 10px; margin-top: 32px; }
+.tabs { display: flex; gap: 4px; margin-left: -14px; }
+.tabs button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: inherit; font-size: 15px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: background 150ms var(--ease), color 150ms var(--ease); }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-pressed="true"] { color: var(--text); background: var(--panel); }
+.search { margin-left: auto; display: flex; align-items: center; gap: 8px; width: 200px; min-height: 44px; padding: 0 14px; border-radius: 12px; background: var(--panel); color: var(--muted); }
+.search:focus-within { outline: 2px solid var(--accent); }
+.search input { flex: 1; min-width: 0; height: 44px; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 15px; }
+.search input::-webkit-search-cancel-button { display: none; }
+.sort { width: 186px; min-height: 44px; background-color: var(--panel); }
+
+/* ── Kadro ───────────────────────────────────────────────────── */
+.group { margin-top: 28px; }
+.list { margin: 0; padding: 8px; list-style: none; }
+.row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 64px 100px 100px 100px 64px; align-items: center; padding: 8px 14px; border: 0; border-radius: 14px; background: none; color: var(--text-2); font: inherit; font-size: 15px; font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; transition: background 150ms var(--ease); }
+.row > :not(:first-child) { text-align: right; }
+.row > b { font-size: 18px; font-weight: 750; letter-spacing: -0.02em; color: var(--text); }
+.row [data-low] { color: var(--warn); }
+.list .row:hover, .list .row[data-on] { background: var(--panel-2); }
+.row[data-on] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.head { padding: 0 22px 10px; font-size: 14px; color: var(--muted); cursor: default; }
+.head h2 { margin: 0 0 0 -22px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+.who { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.who > span { min-width: 0; }
+.who b { display: block; overflow: hidden; font-size: 16px; font-weight: 650; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.who small { font-size: 14px; color: var(--muted); }
+.status { font-style: normal; font-weight: 600; }
+.status::before { content: ", "; font-weight: 400; color: var(--muted); }
+.none { display: grid; justify-items: center; gap: 14px; margin-top: 28px; padding: 56px 24px; color: var(--muted); }
+.none p { margin: 0; font-size: 16px; }
+
+.dock { position: fixed; z-index: 500; inset: auto 0 24px; display: flex; align-items: center; gap: 18px; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; padding: 10px 10px 10px 20px; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-pop); font-size: 15px; }
+
+/* ── Pencere ─────────────────────────────────────────────────── */
+.scrim { position: fixed; z-index: 900; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(4 6 10 / 0.6); }
+/* Pencere sayfadan açık durduğu için düğmeleri de bir ton açılır. */
+.dialog { --panel-2: color-mix(in oklab, var(--text) 9%, var(--raised)); --panel-hover: color-mix(in oklab, var(--text) 15%, var(--raised)); width: min(640px, 100%); max-height: min(86dvh, 800px); overflow: auto; overscroll-behavior: contain; padding: 28px; border-radius: 24px; background: var(--raised); box-shadow: var(--shadow-pop); outline: 0; }
+.dialogHead { display: flex; align-items: center; gap: 18px; margin-bottom: 20px; }
+.dialogHead > div { flex: 1; min-width: 0; }
+.dialogHead h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.25; }
+.dialogHead p { margin: 4px 0 0; font-size: 15px; color: var(--muted); text-wrap: pretty; }
+.close { flex: none; align-self: flex-start; width: 44px; height: 44px; margin: -8px; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; transition: background 150ms, color 150ms; }
+.close:hover { background: var(--panel-hover); color: var(--text); }
+
+.jobs { margin: 0; padding: 0; list-style: none; }
+.jobs li { display: flex; align-items: center; gap: 10px; min-height: 72px; padding: 12px 0; }
+.jobs li + li { border-top: 1px solid var(--border); }
+.jobs li > div { flex: 1; min-width: 0; }
+.jobs b { font-size: 16px; font-weight: 650; }
+.jobs p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+.jobs select { width: 208px; min-height: 44px; }
+
+.bars { display: grid; gap: 12px; margin: 0; }
+.bars > div { display: grid; grid-template-columns: 96px minmax(0, 1fr) 32px; align-items: center; gap: 14px; font-size: 15px; }
+.bars dt, .facts dt { color: var(--muted); }
+.bars dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.bars span { height: 6px; border-radius: 6px; background: var(--panel-hover); overflow: hidden; }
+.bars i { display: block; height: 100%; border-radius: 6px; background: var(--text-2); transform-origin: 0 50%; }
+.bars [data-main] { grid-template-columns: 96px 1fr; margin-bottom: 4px; }
+.bars [data-main] dd { font-size: 30px; font-weight: 750; letter-spacing: -0.04em; line-height: 1; text-align: left; }
+.bars small { margin-left: 10px; font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+.facts { display: grid; margin: 20px 0 0; padding-top: 10px; border-top: 1px solid var(--border); font-size: 15px; }
+.facts > div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; }
+.facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; white-space: pre-wrap; text-align: right; }
+.sheetFoot { display: flex; gap: 10px; margin-top: 22px; }
+
+.versus { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 16px; font-variant-numeric: tabular-nums; }
+.versus thead th { padding-bottom: 14px; font-size: 17px; font-weight: 700; vertical-align: bottom; }
+.versus tbody th { font-size: 14.5px; font-weight: 500; color: var(--muted); }
+.versus tbody td { height: 42px; color: var(--muted); }
+.versus tbody td, .versus tbody th { border-top: 1px solid var(--border); }
+.versus [data-lead] { font-weight: 700; color: var(--text); }
+.versus tr > :first-child { text-align: left; }
+.versus tr > :last-child { text-align: right; }
+.versus td, .versus th { text-align: center; }
+
+@media (max-width: 1020px) {
+  .toolbar { flex-wrap: wrap; }
+  .search { flex: 1; min-width: 0; }
+}
+@media (max-width: 760px) {
+  .work { grid-template-columns: 1fr; }
+  .toolbar { gap: 8px; margin-top: 24px; }
+  .tabs { width: calc(100% + 16px); margin: 0 -8px; gap: 0; justify-content: space-between; }
+  .tabs button { padding: 0 11px; font-size: 14.5px; }
+  .sort { width: 164px; padding-inline: 12px 30px; }
+  .group { margin-top: 20px; }
+  /* Telefonda satır tek soruyu cevaplar: kim ve ne kadar iyi. */
+  .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .row > :not(:first-child, :last-child) { display: none; }
+  .dock { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+  .scrim { place-items: end stretch; padding: 0; }
+  .dialog { max-height: 88dvh; padding: 24px 20px calc(24px + env(safe-area-inset-bottom, 0px)); border-radius: 24px 24px 0 0; }
+  .jobs li { flex-wrap: wrap; }
+  .jobs li:has(select) > div { flex-basis: 100%; }
+  .jobs select { flex: 1; }
+  .sheetFoot { flex-wrap: wrap; }
+  .sheetFoot > * { flex: 1; }
+  .sheetFoot > :first-child { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scrim { animation: fade 180ms linear both; }
+  .dialog { animation: in 220ms var(--ease) both; }
+  @media (max-width: 760px) { .dialog { animation: sheet 280ms var(--ease) both; } }
+}
+@keyframes fade { from { opacity: 0; } }
+@keyframes in { from { opacity: 0; scale: 0.97; } }
+@keyframes sheet { from { translate: 0 100%; } }

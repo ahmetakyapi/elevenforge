@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import {
   achievements,
   clubs,
+  fixtures,
   leagues,
   players,
   transferHistory,
@@ -11,6 +12,7 @@ import {
   ACHIEVEMENT_META,
   type AchievementCode,
 } from "@/lib/jobs/achievements";
+import { sortStandings } from "@/lib/standings";
 import type { LeagueContext } from "@/lib/session";
 
 export type ManagerProfile = {
@@ -24,6 +26,10 @@ export type ManagerProfile = {
     weekNumber: number;
     clubName: string;
     clubColor: string;
+    clubColor2: string;
+    clubShort: string;
+    division: number;
+    isCurrent: boolean;
     rank: number;
     points: number;
     isCommissioner: boolean;
@@ -57,6 +63,9 @@ export async function loadManagerProfile(
       clubId: clubs.id,
       clubName: clubs.name,
       clubColor: clubs.color,
+      clubColor2: clubs.color2,
+      clubShort: clubs.shortName,
+      division: clubs.division,
       leagueId: leagues.id,
       leagueName: leagues.name,
       leagueSeason: leagues.seasonNumber,
@@ -74,17 +83,33 @@ export async function loadManagerProfile(
   let totalBalance = 0;
   let totalSquadValue = 0;
   for (const o of ownedRows) {
-    const leagueClubs = await db
-      .select()
-      .from(clubs)
-      .where(eq(clubs.leagueId, o.leagueId))
-      .orderBy(desc(clubs.seasonPoints));
-    const sorted = [...leagueClubs].sort((a, b) => {
-      if (b.seasonPoints !== a.seasonPoints) return b.seasonPoints - a.seasonPoints;
-      const aGd = a.seasonGoalsFor - a.seasonGoalsAgainst;
-      const bGd = b.seasonGoalsFor - b.seasonGoalsAgainst;
-      return bGd - aGd;
-    });
+    // Puan tablosuyla aynı sıralama, aynı kümede. Eskiden iki küme tek
+    // listede ve averajdan sonra eşitlik bozulmadan sıralanıyordu: tabloda
+    // 4. olan kulüp burada 5. görünüyordu.
+    const [leagueClubs, played] = await Promise.all([
+      db
+        .select()
+        .from(clubs)
+        .where(and(eq(clubs.leagueId, o.leagueId), eq(clubs.division, o.division))),
+      db
+        .select({
+          homeClubId: fixtures.homeClubId,
+          awayClubId: fixtures.awayClubId,
+          homeScore: fixtures.homeScore,
+          awayScore: fixtures.awayScore,
+          status: fixtures.status,
+        })
+        .from(fixtures)
+        .where(
+          and(
+            eq(fixtures.leagueId, o.leagueId),
+            eq(fixtures.seasonNumber, o.leagueSeason),
+            eq(fixtures.division, o.division),
+            eq(fixtures.status, "finished"),
+          ),
+        ),
+    ]);
+    const sorted = sortStandings(leagueClubs, played);
     const rank = sorted.findIndex((c) => c.id === o.clubId) + 1;
     ownedLeagues.push({
       leagueId: o.leagueId,
@@ -93,6 +118,10 @@ export async function loadManagerProfile(
       weekNumber: o.leagueWeek,
       clubName: o.clubName,
       clubColor: o.clubColor,
+      clubColor2: o.clubColor2,
+      clubShort: o.clubShort,
+      division: o.division,
+      isCurrent: o.leagueId === ctx.league.id,
       rank,
       points: o.seasonPoints,
       isCommissioner: o.leagueCommissioner === ctx.user.id,
@@ -165,6 +194,3 @@ export async function loadManagerProfile(
     },
   };
 }
-
-// Avoid unused import warning for and
-void and;

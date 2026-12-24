@@ -1,7 +1,9 @@
-import { Settings, ShieldAlert } from "lucide-react";
+import { Lock } from "lucide-react";
 import { PageHeader } from "@/components/craft/page-header";
 import { requireLeagueContext } from "@/lib/session";
+import { InviteChip } from "../dashboard/invite-chip";
 import { LeagueSettingsForm } from "./form";
+import s from "./settings.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -10,48 +12,31 @@ export default async function LeagueSettingsPage() {
   const isCommissioner = ctx.league.createdByUserId === ctx.user.id;
 
   return (
-    <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 28px 60px" }}>
+    <div className="page">
       <PageHeader
-        tone="var(--indigo)"
-        icon={<Settings size={24} strokeWidth={1.6} />}
-        title={<>{ctx.league.name}</>}
-        sub={
-          <>
-            Davet kodu <span className="t-mono">{ctx.league.inviteCode}</span> ·{" "}
-            Sezon {ctx.league.seasonNumber} · Hafta {ctx.league.weekNumber}
-          </>
-        }
+        title="Lig Ayarları"
+        sub={ctx.league.name}
+        right={<InviteChip code={ctx.league.inviteCode} />}
       />
-
-      {!isCommissioner ? (
-        <div
-          style={{
-            padding: 20,
-            borderRadius: 12,
-            background: "color-mix(in oklab, var(--danger) 8%, var(--panel))",
-            border: "1px solid color-mix(in oklab, var(--danger) 24%, var(--border))",
-            display: "flex",
-            gap: 12,
-            alignItems: "center",
-          }}
-        >
-          <ShieldAlert size={20} strokeWidth={1.6} style={{ color: "var(--danger)" }} />
-          <div>
-            <div style={{ fontWeight: 600 }}>Yetkin yok</div>
-            <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
-              Lig ayarlarını sadece kurucusu değiştirebilir.
-            </div>
-          </div>
-        </div>
-      ) : (
+      {isCommissioner ? (
         <LeagueSettingsForm
           initial={{
             matchTime: ctx.league.matchTime,
-            visibility: ctx.league.visibility,
             commissionerOnlyAdvance: ctx.league.commissionerOnlyAdvance,
             manualAdvanceEnabled: ctx.league.manualAdvanceEnabled,
           }}
         />
+      ) : (
+        <section className={`glass ${s.denied}`}>
+          <Lock size={26} strokeWidth={1.6} aria-hidden />
+          <div>
+            <h2>Ayarlar Kurucuda</h2>
+            <p className={s.desc}>
+              Maç saatini ve oynatma yetkisini yalnız ligi kuran değiştirebilir. Maçlar her gün saat{" "}
+              {ctx.league.matchTime}.
+            </p>
+          </div>
+        </section>
       )}
     </div>
   );

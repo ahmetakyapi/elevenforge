@@ -2,13 +2,13 @@
 
 /**
  * "Takımını izle": ağaçta bir kulübün üstüne gelince o kulübün oynadığı her
- * eşleşme yanar, geri kalanı söner — kupadaki yolu tek bakışta okunur.
+ * eşleşme yanar, geri kalanı söner; kupadaki yolu tek bakışta okunur.
  * Tek dinleyici, kökte; eşleşmeler `data-clubs` taşır. React yeniden
- * çizmez, yalnız `data-lit` öznitelikleri değişir (stiller craft.css § 15).
+ * çizmez, yalnız `data-lit` öznitelikleri değişir (stiller cup.module.css).
  */
 import { useRef, type ReactNode } from "react";
 
-export function CupFollow({ children }: { children: ReactNode }) {
+export function CupFollow({ children, className }: { children: ReactNode; className?: string }) {
   const root = useRef<HTMLDivElement>(null);
   const current = useRef<string | null>(null);
 
@@ -16,19 +16,18 @@ export function CupFollow({ children }: { children: ReactNode }) {
     const el = root.current;
     if (!el || club === current.current) return;
     current.current = club;
-    if (club) el.setAttribute("data-following", "");
-    else el.removeAttribute("data-following");
-    el.querySelectorAll<HTMLElement>(".cup-tie").forEach((tie) => {
-      const on = club !== null && (tie.dataset.clubs ?? "").split(" ").includes(club);
-      if (on) tie.setAttribute("data-lit", "");
-      else tie.removeAttribute("data-lit");
+    el.toggleAttribute("data-following", club !== null);
+    el.querySelectorAll<HTMLElement>("[data-clubs]").forEach((tie) => {
+      tie.toggleAttribute("data-lit", club !== null && (tie.dataset.clubs ?? "").split(" ").includes(club));
     });
   };
 
   return (
     <div
       ref={root}
+      className={className}
       onPointerOver={(e) => {
+        if (e.pointerType === "touch") return;
         const side = (e.target as Element).closest<HTMLElement>("[data-club]");
         light(side?.dataset.club ?? null);
       }}

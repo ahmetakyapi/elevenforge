@@ -79,3 +79,12 @@ export async function loadFreeAgents(
     })
     .sort((a, b) => b.overall - a.overall);
 }
+
+/** Live listings the viewer could buy: where an empty pool sends them. */
+export async function loadMarketCount(ctx: LeagueContext): Promise<number> {
+  const listings = await db
+    .select({ sellerClubId: transferListings.sellerClubId })
+    .from(transferListings)
+    .where(and(eq(transferListings.leagueId, ctx.league.id), eq(transferListings.status, "active")));
+  return listings.filter((l) => l.sellerClubId !== ctx.club.id).length;
+}

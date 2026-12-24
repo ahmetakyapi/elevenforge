@@ -3,128 +3,37 @@
 import type { CSSProperties, MouseEventHandler, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { clubById } from "@/lib/mock-data";
-import { fmtEUR, posColor, tierColor, tierLabel } from "@/lib/utils";
+import { CrestMark, type KitClub } from "./crest";
+import { fmtEUR, POS_FULL, posColor, tierColor, tierLabel } from "@/lib/utils";
 import type { Position } from "@/types";
 
-// ─── Crest — club monogram with gradient ────────────────────────
-type CrestClubInfo = { color: string; color2: string; short: string };
+// ─── Crest — kulüp arması (components/ui/crest.tsx) ─────────────
 type CrestProps = {
   clubId: string;
   size?: number;
+  /** Eski çağrılar için duruyor; kalkanın kendi kenarı var. */
   ring?: boolean;
-  club?: CrestClubInfo;
+  club?: KitClub;
 };
-export function Crest({ clubId, size = 28, ring = false, club }: CrestProps) {
+export function Crest({ clubId, size = 28, club }: CrestProps) {
   const c = club ?? clubById(clubId);
-  if (!c) return null;
-  const s = size;
-  return (
-    <div
-      data-crest
-      style={{
-        width: s,
-        height: s,
-        flexShrink: 0,
-        borderRadius: "50%",
-        background: `linear-gradient(135deg, ${c.color} 0%, ${c.color2} 120%)`,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        fontFamily: "var(--font-manrope)",
-        fontWeight: 800,
-        fontSize: s * 0.38,
-        color: "#fff",
-        letterSpacing: "-0.03em",
-        boxShadow: ring
-          ? "0 0 0 2px var(--bg), 0 0 0 3px var(--border-strong)"
-          : `0 2px 6px ${c.color}44`,
-        textShadow: "0 1px 2px rgba(0,0,0,0.3)",
-        position: "relative",
-        overflow: "hidden",
-      }}
-    >
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          background: "linear-gradient(180deg,rgba(255,255,255,0.2),transparent 50%)",
-        }}
-      />
-      <span style={{ position: "relative", zIndex: 1 }}>{c.short.slice(0, 2)}</span>
-    </div>
-  );
+  return c ? <CrestMark club={c} size={size} /> : null;
 }
 
 // ─── PosBadge — position marker ────────────────────────────────
+//
+// Kare rozetin içine sığsın diye "DEF" 7 px'e iniyordu, okunmuyordu. Genişlik
+// artık metne göre; yazı hiçbir boyda 11 px'in altına inmez.
+const POS_SHORT: Record<Position, string> = { GK: "KAL", DEF: "DEF", MID: "ORT", FWD: "FOR" };
 type PosBadgeProps = { pos: Position; size?: number; showLabel?: boolean };
 export function PosBadge({ pos, size = 28, showLabel = false }: PosBadgeProps) {
-  const label = pos === "DEF" ? "DEF" : pos === "MID" ? "MID" : pos === "FWD" ? "FWD" : "GK";
-  const color = posColor(pos);
-  if (showLabel) {
-    return (
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 6,
-          padding: "4px 10px 4px 4px",
-          borderRadius: 999,
-          background: `linear-gradient(135deg, color-mix(in oklab, ${color} 30%, transparent), color-mix(in oklab, ${color} 10%, transparent))`,
-          border: `1px solid color-mix(in oklab, ${color} 45%, var(--border))`,
-        }}
-      >
-        <span
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: "50%",
-            background: color,
-            color: "#fff",
-            fontFamily: "var(--font-jetbrains)",
-            fontWeight: 800,
-            fontSize: 11,
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            boxShadow: `0 0 0 2px color-mix(in oklab, ${color} 25%, transparent)`,
-          }}
-        >
-          {label[0]}
-        </span>
-        <span
-          style={{
-            fontFamily: "var(--font-jetbrains)",
-            fontWeight: 700,
-            fontSize: 12,
-            color,
-          }}
-        >
-          {label}
-        </span>
-      </span>
-    );
-  }
   return (
     <span
-      style={{
-        width: size,
-        height: size,
-        borderRadius: 8,
-        background: `linear-gradient(135deg, ${color} 0%, color-mix(in oklab, ${color} 40%, var(--bg-2)) 100%)`,
-        border: `1px solid color-mix(in oklab, ${color} 60%, transparent)`,
-        color: "#fff",
-        fontFamily: "var(--font-jetbrains)",
-        fontWeight: 800,
-        fontSize: size * 0.38,
-        letterSpacing: "0.02em",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        boxShadow: `0 2px 8px -2px color-mix(in oklab, ${color} 60%, transparent), inset 0 1px 0 rgba(255,255,255,0.2)`,
-        textShadow: "0 1px 2px rgba(0,0,0,0.3)",
-      }}
+      className="pos-badge"
+      title={POS_FULL[pos]}
+      style={{ ["--pos" as string]: posColor(pos), height: Math.max(20, Math.min(size, 26)) }}
     >
-      {label}
+      {showLabel ? POS_FULL[pos] : POS_SHORT[pos]}
     </span>
   );
 }
@@ -154,7 +63,6 @@ export function AgePill({ age, size = "md" }: AgePillProps) {
     >
       <span
         style={{
-          fontFamily: "var(--font-jetbrains)",
           fontSize: fs,
           fontWeight: 700,
           color: "var(--text)",
@@ -194,9 +102,8 @@ export function OvrChip({ ovr, size = "md" }: OvrChipProps) {
         width: dims.w,
         height: dims.h,
         borderRadius: dims.r,
-        background: `linear-gradient(145deg, color-mix(in oklab, ${color} 28%, var(--panel)) 0%, color-mix(in oklab, ${color} 12%, var(--bg-2)) 100%)`,
-        border: `1.5px solid color-mix(in oklab, ${color} 55%, var(--border))`,
-        boxShadow: `0 4px 14px -4px color-mix(in oklab, ${color} 40%, transparent), inset 0 1px 0 color-mix(in oklab, ${color} 30%, transparent)`,
+        background: `color-mix(in oklab, ${color} 13%, var(--bg-2))`,
+        border: `1px solid color-mix(in oklab, ${color} 38%, var(--border))`,
         display: "inline-flex",
         flexDirection: "column",
         alignItems: "center",
@@ -209,13 +116,11 @@ export function OvrChip({ ovr, size = "md" }: OvrChipProps) {
     >
       <span
         style={{
-          fontFamily: "var(--font-manrope)",
           fontWeight: 800,
           fontSize: dims.fs,
           color,
           letterSpacing: "-0.04em",
           lineHeight: 1,
-          textShadow: `0 1px 8px color-mix(in oklab, ${color} 30%, transparent)`,
         }}
       >
         {ovr}
@@ -223,7 +128,6 @@ export function OvrChip({ ovr, size = "md" }: OvrChipProps) {
       {size !== "sm" && (
         <span
           style={{
-            fontFamily: "var(--font-jetbrains)",
             fontSize: dims.lfs,
             fontWeight: 700,
             color: `color-mix(in oklab, ${color} 75%, var(--muted))`,
@@ -265,7 +169,6 @@ export function UserAvatar({ name, size = 24 }: UserAvatarProps) {
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
-        fontFamily: "var(--font-manrope)",
       }}
     >
       {initials}
@@ -366,7 +269,6 @@ export function EmptyState({
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
-            boxShadow: `0 8px 24px -10px color-mix(in oklab, ${tint} 40%, transparent), inset 0 1px 0 color-mix(in oklab, ${tint} 30%, transparent)`,
           }}
         >
           {Icon ? <Icon size={compact ? 20 : 26} strokeWidth={1.7} /> : icon}
@@ -523,7 +425,7 @@ type FormDotProps = { result: "W" | "D" | "L" };
 export function FormDot({ result }: FormDotProps) {
   const map = {
     W: { bg: "var(--emerald)", t: "G" },
-    D: { bg: "var(--warn)", t: "B" },
+    D: { bg: "var(--muted)", t: "B" },
     L: { bg: "var(--danger)", t: "M" },
   } as const;
   const m = map[result];
@@ -539,7 +441,6 @@ export function FormDot({ result }: FormDotProps) {
         background: `color-mix(in oklab, ${m.bg} 18%, transparent)`,
         color: m.bg,
         border: `1px solid color-mix(in oklab, ${m.bg} 40%, transparent)`,
-        fontFamily: "var(--font-jetbrains)",
         fontWeight: 700,
         fontSize: 11.5,
         letterSpacing: 0,
@@ -570,7 +471,6 @@ export function RatingDot({ rating, size = 28 }: RatingDotProps) {
         background: `color-mix(in oklab, ${color} 15%, transparent)`,
         border: `1px solid color-mix(in oklab, ${color} 40%, transparent)`,
         color,
-        fontFamily: "var(--font-jetbrains)",
         fontWeight: 600,
         fontSize: size * 0.38,
       }}

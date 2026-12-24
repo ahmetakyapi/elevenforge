@@ -1,12 +1,15 @@
 "use client";
 
-import { Building2, Dumbbell } from "lucide-react";
-import { useTransition } from "react";
+import { Building2, Dumbbell, TriangleAlert } from "lucide-react";
+import { useState, useTransition } from "react";
 import { useToast } from "@/components/ui/toast";
+import { Dialog } from "./dialog";
+import { TaskRow } from "./task-row";
+import s from "./decisions.module.css";
 import { upgradeStadium, upgradeTraining } from "./upgrade-actions";
 
 const COST_BY_LEVEL = [0, 500_000_000, 1_000_000_000, 2_000_000_000, 4_000_000_000, 0];
-const fmtM = (cents: number) => `€${(cents / 100 / 1_000_000).toFixed(1)}M`;
+const fmtM = (cents: number) => `€${+(cents / 100_000_000).toFixed(1).replace(".", ",")}M`;
 
 export function UpgradeWidget({
   stadiumLevel,
@@ -15,6 +18,7 @@ export function UpgradeWidget({
   stadiumLevel: number;
   trainingLevel: number;
 }) {
+  const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const toast = useToast();
 
@@ -23,121 +27,66 @@ export function UpgradeWidget({
       const fn = kind === "stadium" ? upgradeStadium : upgradeTraining;
       const res = await fn();
       if (!res.ok) {
-        toast({ icon: "⚠", title: "Yapılamadı", body: res.error, accent: "var(--danger)" });
+        toast({ icon: <TriangleAlert size={18} />, title: "Yapılamadı", body: res.error, accent: "var(--danger)" });
         return;
       }
       toast({
-        icon: "🏗",
+        icon: kind === "stadium" ? <Building2 size={18} /> : <Dumbbell size={18} />,
         title: kind === "stadium" ? "Stadyum yükseltildi" : "Tesis yükseltildi",
-        body: `Yeni seviye: L${res.newLevel}`,
+        body: `Yeni seviye ${res.newLevel}`,
         accent: "var(--emerald)",
       });
     });
   };
 
-  return (
-    <div
-      style={{
-        padding: "14px 16px",
-        borderRadius: 12,
-        background: "color-mix(in oklab, var(--panel-2) 60%, transparent)",
-        border: "1px solid var(--border)",
-      }}
-    >
-      <span className="t-label">
-        Tesisler
-      </span>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
-        <Slot
-          Icon={Building2}
-          tint="var(--accent)"
-          label="Stadyum"
-          level={stadiumLevel}
-          subline={`Ev avantajı +${(0.5 * (stadiumLevel - 1) + 2.5).toFixed(1)}`}
-          cost={COST_BY_LEVEL[stadiumLevel] ?? 0}
-          maxed={stadiumLevel >= 5}
-          pending={pending}
-          onUpgrade={() => upgrade("stadium")}
-        />
-        <Slot
-          Icon={Dumbbell}
-          tint="var(--emerald)"
-          label="Antrenman"
-          level={trainingLevel}
-          subline="Genç gelişim hızı"
-          cost={COST_BY_LEVEL[trainingLevel] ?? 0}
-          maxed={trainingLevel >= 5}
-          pending={pending}
-          onUpgrade={() => upgrade("training")}
-        />
-      </div>
-    </div>
-  );
-}
+  const places = [
+    {
+      kind: "stadium" as const,
+      Icon: Building2,
+      label: "Stadyum",
+      level: stadiumLevel,
+      effect: `Ev avantajı +${(0.5 * (stadiumLevel - 1) + 2.5).toFixed(1).replace(".", ",")}`,
+    },
+    {
+      kind: "training" as const,
+      Icon: Dumbbell,
+      label: "Antrenman Tesisi",
+      level: trainingLevel,
+      effect: "Gençler daha hızlı gelişir",
+    },
+  ];
 
-function Slot({
-  Icon,
-  tint,
-  label,
-  level,
-  subline,
-  cost,
-  maxed,
-  pending,
-  onUpgrade,
-}: {
-  Icon: typeof Building2;
-  tint: string;
-  label: string;
-  level: number;
-  subline: string;
-  cost: number;
-  maxed: boolean;
-  pending: boolean;
-  onUpgrade: () => void;
-}) {
   return (
-    <div
-      style={{
-        padding: 10,
-        borderRadius: 8,
-        background: "var(--panel)",
-        border: "1px solid var(--border)",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <Icon size={14} strokeWidth={1.6} style={{ color: tint }} />
-        <span style={{ flex: 1, fontWeight: 600, fontSize: 13 }}>{label}</span>
-        <span
-          className="t-mono"
-          style={{
-            fontSize: 12,
-            padding: "2px 6px",
-            borderRadius: 4,
-            background: `color-mix(in oklab, ${tint} 18%, transparent)`,
-            color: tint,
-          }}
-        >
-          L{level}
-        </span>
-      </div>
-      <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>{subline}</div>
-      <button
-        type="button"
-        className="btn btn-sm"
-        style={{
-          marginTop: 8,
-          width: "100%",
-          justifyContent: "center",
-          fontSize: 12,
-          background: maxed ? "var(--panel-2)" : `color-mix(in oklab, ${tint} 14%, transparent)`,
-          color: maxed ? "var(--muted)" : tint,
-        }}
-        disabled={maxed || pending}
-        onClick={onUpgrade}
-      >
-        {maxed ? "Maksimum" : `Yükselt · ${fmtM(cost)}`}
-      </button>
-    </div>
+    <>
+      <TaskRow
+        Icon={Building2}
+        title="Tesisler"
+        note={`Stadyum ${stadiumLevel}, antrenman ${trainingLevel}. seviyede`}
+        onOpen={() => setOpen(true)}
+      />
+      {open && (
+        <Dialog title="Tesisler" sub="Her tesis en çok 5. seviyeye çıkar." onClose={() => setOpen(false)} locked={pending}>
+          <div className={s.rows}>
+            {places.map((p) => {
+              const maxed = p.level >= 5;
+              return (
+                <div key={p.kind} className={s.row}>
+                  <p.Icon size={20} strokeWidth={1.6} aria-hidden />
+                  <div>
+                    <b>
+                      {p.label}, {p.level}. Seviye
+                    </b>
+                    <p>{p.effect}</p>
+                  </div>
+                  <button type="button" className="btn" disabled={maxed || pending} onClick={() => upgrade(p.kind)}>
+                    {maxed ? "En Üst Seviye" : `Yükselt, ${fmtM(COST_BY_LEVEL[p.level] ?? 0)}`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </Dialog>
+      )}
+    </>
   );
 }

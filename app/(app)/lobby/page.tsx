@@ -2,6 +2,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { clubs, leagues } from "@/lib/schema";
 import { getSessionUserId } from "@/lib/session";
+import { USER_PACK } from "@/lib/squad-packs";
 import { LobbyClient, type LobbyLeagueRow } from "./lobby-client";
 
 export const dynamic = "force-dynamic";
@@ -55,5 +56,6 @@ export default async function LobbyPage() {
       }),
     );
   }
-  return <LobbyClient leagues={rows} />;
+  const { color, color2 } = USER_PACK.club;
+  return <LobbyClient leagues={rows} creatorKit={{ color, color2 }} />;
 }

@@ -1,67 +1,51 @@
 "use client";
 
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { useToast } from "@/components/ui/toast";
-import { useEffect, useState, useTransition } from "react";
 import {
   ArrowLeftRight,
+  CircleDot,
   Compass,
   Newspaper,
+  SendHorizontal,
+  Smile,
   Sparkles,
-  Trophy,
+  TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
-import { Crest, GlassCard } from "@/components/ui/primitives";
-import type { CrewPageData } from "@/lib/queries/crew";
+import { CrestMark } from "@/components/ui/crest";
+import { useToast } from "@/components/ui/toast";
+import type { CrewPageData, FeedItemView } from "@/lib/queries/crew";
+import { SectionTitle } from "@/components/layout/section-title";
+import { InviteChip } from "../dashboard/invite-chip";
 import { sendChatMessage } from "./actions";
+import s from "./crew.module.css";
 
-const FEED_ICON: Record<
-  CrewPageData["feed"][number]["type"],
-  { Icon: LucideIcon; bg: string; c: string }
-> = {
-  transfer: {
-    Icon: ArrowLeftRight,
-    bg: "color-mix(in oklab, var(--indigo) 18%, transparent)",
-    c: "var(--indigo)",
-  },
-  match: {
-    Icon: Trophy,
-    bg: "color-mix(in oklab, var(--gold) 18%, transparent)",
-    c: "var(--gold)",
-  },
-  scout: {
-    Icon: Compass,
-    bg: "color-mix(in oklab, var(--cyan) 18%, transparent)",
-    c: "var(--cyan)",
-  },
-  paper: {
-    Icon: Newspaper,
-    bg: "color-mix(in oklab, var(--emerald) 18%, transparent)",
-    c: "var(--emerald)",
-  },
-  morale: {
-    Icon: Sparkles,
-    bg: "color-mix(in oklab, var(--warn) 18%, transparent)",
-    c: "var(--warn)",
-  },
+const FEED_ICON: Record<FeedItemView["type"], LucideIcon> = {
+  transfer: ArrowLeftRight,
+  match: CircleDot,
+  scout: Compass,
+  paper: Newspaper,
+  morale: Sparkles,
 };
 
 const EMOJI = ["⚽", "🔥", "💎", "🏆", "🟨", "🟥", "😂", "💀"] as const;
 
+/** Kutuyu doldurur, göndermez: son söz yazanın. */
+const OPENERS = [
+  "Bu sezon şampiyon kim olur?",
+  "Transferde kimi kovalıyorsunuz?",
+  "Taktiğimi çözebilen var mı?",
+];
+
 export default function CrewUi({ data }: { data: CrewPageData }) {
   const router = useRouter();
-  const toast = useToast();
-  // You first, then the other people in the league, then the bots — the
-  // humans were scattered between seventeen bot chips in table order.
-  const rosterSorted = [...data.roster].sort(
-    (a, b) =>
-      Number(b.isMe) - Number(a.isMe) || Number(a.isBot) - Number(b.isBot),
+  const people = useMemo(
+    () => data.roster.filter((m) => !m.isBot).sort((a, b) => Number(b.isMe) - Number(a.isMe)),
+    [data.roster],
   );
 
-  // Poll the server every 5s while the tab is visible — chat is the page
-  // most users keep open; new messages from other players show up without
-  // a manual refresh. Pause when backgrounded so we're not burning a
-  // request every 5s on an idle tab.
+  // Sohbet açık kaldıkça beş saniyede bir yenilenir; sekme arkadayken durur.
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
     const start = () => {
@@ -89,353 +73,224 @@ export default function CrewUi({ data }: { data: CrewPageData }) {
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [router]);
+
+  return (
+    <div className="page">
+      <SectionTitle sub={`${people.length} menajer, ${data.roster.length - people.length} bot kulüp`} />
+      <div className={s.grid}>
+        <Chat data={data} people={people} />
+        <Feed data={data} />
+      </div>
+    </div>
+  );
+}
+
+function Chat({ data, people }: { data: CrewPageData; people: CrewPageData["roster"] }) {
+  const router = useRouter();
+  const toast = useToast();
   const [input, setInput] = useState("");
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [pending, startTransition] = useTransition();
+  const box = useRef<HTMLInputElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const seen = useRef<string | null>(null);
+
+  // En yeni mesaj altta: ilk açılışta oraya iner, sonra yalnız zaten alttaysan
+  // ya da mesajı sen attıysan izler. Eski mesajı okuyanı çekmez.
+  const last = data.messages.at(-1);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !last || seen.current === last.id) return;
+    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+    if (seen.current === null || nearEnd || last.isMe) el.scrollTop = el.scrollHeight;
+    seen.current = last.id;
+  }, [last]);
+
+  const fill = (text: string) => {
+    setInput(text);
+    box.current?.focus();
+  };
 
   const send = () => {
     if (!input.trim() || pending) return;
     const body = input;
     setInput("");
+    setEmojiOpen(false);
     startTransition(async () => {
       const res = await sendChatMessage(body);
       if (res.ok) {
         router.refresh();
-      } else {
-        // The action returns four distinct Turkish errors (validation, burst
-        // limit, sustained limit, no session) and none of them used to reach
-        // the user: the message just reappeared in the box with no reason.
-        setInput(body);
-        toast({
-          icon: "⚠",
-          title: "Mesaj gönderilemedi",
-          body: res.error,
-          accent: "var(--danger)",
-        });
+        return;
       }
+      setInput(body);
+      toast({
+        icon: <TriangleAlert size={18} />,
+        title: "Mesaj gönderilemedi",
+        body: res.error.replaceAll(" — ", ", "),
+        accent: "var(--danger)",
+      });
     });
   };
 
   return (
-    <div style={{ maxWidth: 1400, margin: "0 auto", padding: "20px 28px" }}>
-      <GlassCard
-        pad={12}
-        hover={false}
-        style={{
-          marginBottom: 16,
-          display: "flex",
-          gap: 10,
-          overflowX: "auto",
-          alignItems: "center",
-        }}
-      >
-        <span
-          className="t-label"
-          style={{ marginRight: 10, whiteSpace: "nowrap" }}
-        >
-          Kulüpler
-        </span>
-        {rosterSorted.map((m) => (
-          <div
-            key={m.clubId}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "4px 8px",
-              borderRadius: 999,
-              background: m.isMe
-                ? "color-mix(in oklab, var(--accent) 16%, var(--panel-2))"
-                : "var(--panel-2)",
-              border: m.isMe
-                ? "1px solid color-mix(in oklab, var(--accent) 40%, var(--border))"
-                : "1px solid var(--border)",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <Crest
-              clubId={m.clubId}
-              size={18}
-              club={data.crestLookup[m.clubId]}
-            />
-            {/* A bot's "name" is "Bot · GS"; its first word was printed next
-                to the "Bot" tag, so seventeen chips read "Bot Bot". The club
-                is what tells bots apart. */}
-            <span style={{ fontSize: 12, fontWeight: 500 }}>
-              {m.isBot ? m.clubShort : m.userName.split(" ")[0]}
-            </span>
-            {m.isBot && (
-              <span
-                className="t-caption" style={{ color: "var(--muted)" }}
-              >
-                Bot
-              </span>
-            )}
-          </div>
-        ))}
-      </GlassCard>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr)",
-          gap: 16,
-          // A fixed row height, so each panel scrolls inside itself. With
-          // only a minimum, a busy match day grew the feed to ~2,700px and
-          // dragged the chat panel down with it — the message box ended up
-          // two screens below the first message. Applies per row, so on a
-          // phone, where the panels stack, each keeps the same window.
-          gridAutoRows: "clamp(480px, calc(100svh - 200px), 720px)",
-        }}
-      >
-        <GlassCard
-          pad={0}
-          hover={false}
-          style={{
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          <div
-            style={{
-              padding: "14px 18px",
-              borderBottom: "1px solid var(--border)",
-            }}
-          >
-            <span className="t-label">#genel</span>
-            <h1 className="t-h3" style={{ marginTop: 2 }}>
-              Lig Sohbeti
-            </h1>
-          </div>
-          <div data-no-reveal
-            style={{
-              flex: 1,
-              overflowY: "auto",
-              padding: "16px 18px",
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-            }}
-          >
-            {data.messages.length === 0 && (
-              <div
-                className="t-small"
-                style={{ color: "var(--muted)", margin: "auto" }}
-              >
-                İlk mesajı sen at.
-              </div>
-            )}
-            {data.messages.map((m) => (
-              <div
-                key={m.id}
-                style={{
-                  display: "flex",
-                  gap: 10,
-                  flexDirection: m.isMe ? "row-reverse" : "row",
-                }}
-              >
-                <Crest
-                  clubId={m.clubId}
-                  size={28}
-                  club={data.crestLookup[m.clubId]}
-                />
-                <div style={{ maxWidth: "70%" }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 6,
-                      alignItems: "center",
-                      marginBottom: 4,
-                      justifyContent: m.isMe ? "flex-end" : "flex-start",
-                    }}
-                  >
-                    <span style={{ fontSize: 12, fontWeight: 600 }}>
-                      {m.userName}
-                    </span>
-                    <span className="t-caption" style={{ fontSize: 12 }}>
-                      {m.timeLabel}
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      padding: "10px 14px",
-                      borderRadius: 12,
-                      fontSize: 14,
-                      lineHeight: 1.5,
-                      background: m.isMe
-                        ? "color-mix(in oklab, var(--accent) 16%, var(--panel))"
-                        : "var(--panel-2)",
-                      border: `1px solid ${
-                        m.isMe
-                          ? "color-mix(in oklab, var(--accent) 30%, var(--border))"
-                          : "var(--border)"
-                      }`,
-                    }}
-                  >
-                    {m.body}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div
-            data-chat-composer
-            style={{
-              padding: "12px 18px",
-              borderTop: "1px solid var(--border)",
-              display: "flex",
-              gap: 8,
-              alignItems: "center",
-              // The emoji row, the input and the send button share one flex
-              // line. At phone width the emoji row and the input each claim
-              // their content width, and the button — last in the line — was
-              // pushed 80px off the right edge, where the body's
-              // `overflow-x: hidden` clipped it. You could type a message and
-              // not be able to send it.
-              flexWrap: "wrap",
-            }}
-          >
-            <div style={{ display: "flex", gap: 2 }}>
-              {EMOJI.map((e) => (
-                <button
-                  key={e}
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ padding: "4px 8px", fontSize: 15 }}
-                  onClick={() => setInput(input + e)}
-                >
-                  {e}
-                </button>
-              ))}
-            </div>
-            <input
-              className="input"
-              // Without an explicit basis a flex input refuses to shrink
-              // below its default size, which is what forced the wrap in the
-              // first place.
-              style={{ flex: "1 1 140px", minWidth: 0 }}
-              placeholder="Mesajını yaz…"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && send()}
-              disabled={pending}
-            />
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={send}
-              disabled={pending}
-            >
-              {pending ? "…" : "Gönder"}
-            </button>
-          </div>
-        </GlassCard>
-
-        <GlassCard
-          pad={0}
-          hover={false}
-          style={{
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          <div
-            style={{
-              padding: "14px 18px",
-              borderBottom: "1px solid var(--border)",
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <span className="t-label">Paylaşılan Evren</span>
-            <span
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: "50%",
-                background: "var(--emerald)",
-                animation: "pulse-accent 2s ease-in-out infinite",
-                marginLeft: 4,
-              }}
-            />
-          </div>
-          <div data-no-reveal style={{ flex: 1, overflowY: "auto" }}>
-            {data.feed.length === 0 && (
-              <div
-                className="t-small"
-                style={{ color: "var(--muted)", padding: 24 }}
-              >
-                Henüz aktivite yok.
-              </div>
-            )}
-            {data.feed.map((f, i) => {
-              const { Icon, bg, c } = FEED_ICON[f.type];
+    <section className={`glass ${s.panel}`} aria-label="Lig sohbeti">
+      <div className={s.scroll} ref={scroller}>
+        {data.messages.length === 0 ? (
+          <Empty data={data} alone={people.length < 2} onPick={fill} />
+        ) : (
+          <div className={s.messages} role="log" aria-label="Mesajlar">
+            {data.messages.map((m, i) => {
+              const joined = data.messages[i - 1]?.userId === m.userId;
+              const club = data.crestLookup[m.clubId];
               return (
-                <div
-                  key={f.id}
-                  style={{
-                    padding: "14px 18px",
-                    borderBottom:
-                      i < data.feed.length - 1
-                        ? "1px solid var(--border)"
-                        : "none",
-                    display: "flex",
-                    gap: 12,
-                  }}
-                >
-                  <div
-                    style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 8,
-                      background: bg,
-                      color: c,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Icon size={14} strokeWidth={1.6} />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        marginBottom: 3,
-                      }}
-                    >
-                      {f.clubId && (
-                        <Crest
-                          clubId={f.clubId}
-                          size={16}
-                          club={data.crestLookup[f.clubId]}
-                        />
-                      )}
-                      <span className="t-caption" style={{ fontSize: 12 }}>
-                        {f.relativeTime}
-                      </span>
-                    </div>
-                    <span
-                      style={{
-                        fontSize: 13.5,
-                        color: "var(--text-2)",
-                        lineHeight: 1.5,
-                      }}
-                    >
-                      {f.text}
-                    </span>
+                <div key={m.id} className={s.message} data-me={m.isMe || undefined} data-joined={joined || undefined} data-new>
+                  {!m.isMe && (joined || !club ? <span /> : <CrestMark club={club} size={36} />)}
+                  <div className={s.bubbles}>
+                    {!joined && (
+                      <div className={s.who}>
+                        {!m.isMe && m.userName}
+                        <time>{m.timeLabel}</time>
+                      </div>
+                    )}
+                    <div className={s.bubble}>{m.body}</div>
                   </div>
                 </div>
               );
             })}
           </div>
-        </GlassCard>
+        )}
       </div>
+
+      <form
+        className={s.composer}
+        data-chat-composer
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setEmojiOpen(false);
+        }}
+      >
+        {emojiOpen && (
+          <div className={s.emoji} role="group" aria-label="Emoji ekle">
+            {EMOJI.map((e) => (
+              <button key={e} type="button" onClick={() => fill(input + e)}>
+                {e}
+              </button>
+            ))}
+          </div>
+        )}
+        <button
+          type="button"
+          className={s.smile}
+          aria-label="Emoji ekle"
+          aria-expanded={emojiOpen}
+          onClick={() => setEmojiOpen((o) => !o)}
+        >
+          <Smile size={22} strokeWidth={1.7} />
+        </button>
+        <input
+          ref={box}
+          className="input"
+          placeholder="Mesajını yaz"
+          aria-label="Mesajın"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          autoComplete="off"
+        />
+        <button type="submit" className={`btn btn-primary ${s.send}`} disabled={pending || !input.trim()} aria-label="Gönder">
+          <SendHorizontal size={20} strokeWidth={1.7} />
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function Empty({
+  data,
+  alone,
+  onPick,
+}: {
+  data: CrewPageData;
+  alone: boolean;
+  onPick: (text: string) => void;
+}) {
+  return (
+    <div className={s.empty}>
+      <h2>{alone ? "Rakiplerini Çağır" : "İlk Sözü Sen Söyle"}</h2>
+      <p>
+        {alone
+          ? "Ligde şimdilik tek menajer sensin. Kodu alan bir bot kulübün başına geçer."
+          : "Yazdığını ligdeki bütün menajerler görür."}
+      </p>
+      {alone ? (
+        <div className={s.openers}>
+          <InviteChip code={data.inviteCode} />
+        </div>
+      ) : (
+        <div className={s.openers}>
+          {OPENERS.map((o) => (
+            <button key={o} type="button" className={s.opener} onClick={() => onPick(o)}>
+              {o}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
+  );
+}
+
+function Feed({ data }: { data: CrewPageData }) {
+  const myClub = data.roster.find((m) => m.isMe)?.clubId;
+  // Aynı anda olanlar tek zaman başlığı altında: "6 dakika önce" dokuz kez yazmaz.
+  const groups: Array<{ when: string; items: FeedItemView[] }> = [];
+  for (const f of data.feed) {
+    const g = groups.at(-1);
+    if (g?.when === f.relativeTime) g.items.push(f);
+    else groups.push({ when: f.relativeTime, items: [f] });
+  }
+  return (
+    <section className={`glass ${s.panel}`} aria-label="Lig akışı" data-feed>
+      {groups.length === 0 ? (
+        <p className={s.quiet}>Sonuçlar ve transferler oynandıkça burada.</p>
+      ) : (
+        <div className={s.feed} tabIndex={0}>
+          {groups.map((g) => (
+            <div key={g.items[0].id}>
+              <h2 className={s.when}>{g.when}</h2>
+              <ul>
+                {g.items.map((f) => (
+                  <FeedRow key={f.id} item={f} data={data} myClub={myClub} />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FeedRow({ item: f, data, myClub }: { item: FeedItemView; data: CrewPageData; myClub?: string }) {
+  const r = f.result;
+  if (!r) {
+    const Icon = FEED_ICON[f.type];
+    const club = f.clubId ? data.crestLookup[f.clubId] : undefined;
+    return (
+      <li className={s.event}>
+        {club && f.type !== "paper" ? <CrestMark club={club} size={26} /> : <Icon size={20} strokeWidth={1.7} aria-hidden />}
+        <span>{f.text}</span>
+      </li>
+    );
+  }
+  return (
+    <li className={s.result} data-me={r.homeId === myClub || r.awayId === myClub || undefined}>
+      <span data-won={r.homeScore > r.awayScore || undefined}>{r.homeName}</span>
+      <b>
+        {r.homeScore} - {r.awayScore}
+      </b>
+      <span data-won={r.awayScore > r.homeScore || undefined}>{r.awayName}</span>
+    </li>
   );
 }

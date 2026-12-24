@@ -1,0 +1,44 @@
+/* Kulüp işlerinin pencere içerikleri. */
+.small { font-size: 14px; line-height: 1.45; color: var(--muted); }
+
+.rows { display: grid; }
+.row { display: flex; align-items: center; gap: 14px; padding: 14px 0; }
+.row + .row { border-top: 1px solid var(--border); }
+.row > svg { flex: none; color: var(--muted); }
+.row > div { flex: 1; min-width: 0; }
+.row b { font-size: 16px; font-weight: 650; }
+.row p { margin-top: 2px; font-size: 14px; line-height: 1.45; color: var(--muted); text-wrap: pretty; }
+.row[data-locked] b { color: var(--muted); }
+.stars { display: inline-flex; gap: 1px; margin-left: 6px; color: var(--gold); vertical-align: -1px; }
+.stars svg:not([data-on]) { color: var(--muted-2); opacity: 0.4; }
+
+.answers { display: grid; gap: 8px; }
+.answer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 10px 18px; border: 0; border-radius: 14px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 15.5px; font-weight: 600; line-height: 1.35; text-align: left; cursor: pointer; transition: background 150ms var(--ease), scale 150ms var(--ease); }
+.answer svg { flex: none; color: var(--muted); }
+.answer:hover { background: var(--panel-hover); }
+.answer:active { scale: 0.98; }
+.answer:disabled { opacity: 0.55; pointer-events: none; }
+.quote p:first-child { margin-bottom: 6px; font-size: 18px; font-weight: 650; line-height: 1.4; }
+
+.terms { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.option .terms div { display: block; }
+.option :global(.btn) { min-width: 138px; }
+.terms { display: grid; gap: 12px; margin: 0; font-size: 14px; }
+.terms div { display: flex; justify-content: space-between; gap: 8px; }
+.terms dt { color: var(--muted); }
+.terms dd { margin: 0; font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+
+.ladder { display: flex; align-items: flex-end; gap: 4px; height: 62px; margin: 4px 0 28px; }
+.ladder span { flex: 1; height: 22px; border-radius: 4px; background: var(--panel-hover); }
+.ladder span[data-target] { background: color-mix(in oklab, var(--emerald) 50%, transparent); }
+.ladder span[data-me] { position: relative; height: 40px; background: var(--text); }
+.ladder span[data-me]::after { content: attr(data-me); position: absolute; left: 50%; bottom: calc(100% + 4px); translate: -50% 0; font-size: 14px; font-weight: 750; line-height: 1; }
+.meterRow { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 14.5px; color: var(--text-2); }
+.meterRow b { color: var(--text); font-variant-numeric: tabular-nums; }
+.meter { height: 8px; border-radius: 999px; background: var(--panel-hover); overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: inherit; background: var(--tone); transform-origin: 0 50%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .meter > span { animation: fill 700ms var(--ease) 100ms both; }
+}
+@keyframes fill { from { transform: scaleX(0); } }

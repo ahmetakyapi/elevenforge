@@ -1,27 +1,28 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { AlertTriangle, ChevronDown, PenLine } from "lucide-react";
+import { Shirt } from "@/components/ui/crest";
 import { useToast } from "@/components/ui/toast";
-import { signFreeAgent } from "./actions";
+import { POS_FULL, fmtEUR } from "@/lib/utils";
 import type { FreeAgentView } from "@/lib/queries/free-agents";
+import { nationName, roleName } from "../transfer/labels";
+import { signFreeAgent } from "./actions";
+import s from "../transfer/transfer.module.css";
 
-const POS_TINT: Record<FreeAgentView["position"], string> = {
-  GK: "var(--gold)",
-  DEF: "var(--indigo)",
-  MID: "var(--accent)",
-  FWD: "var(--emerald)",
-};
+/** Kulübü olmayan oyuncu, kulüp forması değil antrenman grisi giyer. */
+const NO_CLUB = { color: "#5b6678", color2: "#8b96a8", short: "—" };
 
-export function FreeAgentsList({ agents }: { agents: FreeAgentView[] }) {
+export function FreeAgentsList({ agents, balanceEur }: { agents: FreeAgentView[]; balanceEur: number }) {
   const [filter, setFilter] = useState<FreeAgentView["position"] | "ALL">("ALL");
   const [pending, startTransition] = useTransition();
   const [signing, setSigning] = useState<string | null>(null);
   const router = useRouter();
   const toast = useToast();
 
-  const filtered =
-    filter === "ALL" ? agents : agents.filter((a) => a.position === filter);
+  const filtered = filter === "ALL" ? agents : agents.filter((a) => a.position === filter);
 
   const sign = (id: string, name: string) => {
     setSigning(id);
@@ -30,7 +31,7 @@ export function FreeAgentsList({ agents }: { agents: FreeAgentView[] }) {
       setSigning(null);
       if (!res.ok) {
         toast({
-          icon: "⚠",
+          icon: <AlertTriangle size={18} />,
           title: "İmzalanamadı",
           body: res.error,
           accent: "var(--danger)",
@@ -38,9 +39,9 @@ export function FreeAgentsList({ agents }: { agents: FreeAgentView[] }) {
         return;
       }
       toast({
-        icon: "✍",
-        title: `${name} imzaladı`,
-        body: "Yeni oyuncun aktif kadroda — 2 yıllık sözleşme.",
+        icon: <PenLine size={18} />,
+        title: `${name} İmzaladı`,
+        body: "Yeni oyuncun kadroda, sözleşmesi 2 yıllık.",
         accent: "var(--emerald)",
       });
       router.refresh();
@@ -49,89 +50,58 @@ export function FreeAgentsList({ agents }: { agents: FreeAgentView[] }) {
 
   return (
     <>
-      <div style={{ display: "flex", gap: 6, marginBottom: 14 }}>
-        {(["ALL", "GK", "DEF", "MID", "FWD"] as const).map((p) => (
-          <button
-            key={p}
-            type="button"
-            className={`chip ${filter === p ? "active" : ""}`}
-            onClick={() => setFilter(p)}
-            style={{ cursor: "pointer", padding: "6px 14px" }}
-          >
-            {p === "ALL" ? `Tümü (${agents.length})` : p}
-          </button>
-        ))}
+      <div className={`${s.tools} ${s.lone}`}>
+        <p aria-live="polite">{filtered.length} oyuncu</p>
+        <span className={s.pick}>
+          <select aria-label="Mevki" value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+            <option value="ALL">Tüm Mevkiler</option>
+            {(["GK", "DEF", "MID", "FWD"] as const).map((p) => (
+              <option key={p} value={p}>
+                {POS_FULL[p]}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} strokeWidth={1.8} aria-hidden />
+        </span>
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {filtered.map((a) => (
-          <div
-            key={a.id}
-            data-compact-row
-            style={{
-              display: "grid",
-              gridTemplateColumns: "auto 1fr 80px 100px 100px 140px",
-              gap: 12,
-              alignItems: "center",
-              padding: "12px 14px",
-              borderRadius: 10,
-              background: "var(--panel)",
-              border: "1px solid var(--border)",
-            }}
-          >
-            <span
-              className="t-mono"
-              style={{
-                fontSize: 12,
-                padding: "2px 8px",
-                borderRadius: 4,
-                background: `color-mix(in oklab, ${POS_TINT[a.position]} 22%, transparent)`,
-                color: POS_TINT[a.position],
-                fontWeight: 600,
-              }}
-            >
-              {a.role}
-            </span>
-            <div>
-              <div style={{ fontWeight: 600 }}>{a.name}</div>
-              <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                {a.nationality} · {a.age} yaş
-              </div>
-            </div>
-            <span
-              className="t-mono"
-              style={{
-                padding: "4px 10px",
-                borderRadius: 4,
-                background: "color-mix(in oklab, var(--panel-2) 70%, transparent)",
-                textAlign: "center",
-              }}
-            >
-              OVR {a.overall}
-            </span>
-            <span
-              className="t-mono"
-              style={{ fontSize: 12, color: "var(--muted)", textAlign: "right" }}
-            >
-              POT {a.potential}
-            </span>
-            <span
-              className="t-mono"
-              style={{ fontSize: 12, textAlign: "right" }}
-            >
-              €{(a.signingFeeEur / 1_000_000).toFixed(1)}M
-            </span>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={pending && signing !== a.id}
-              onClick={() => sign(a.id, a.name)}
-              style={{ justifyContent: "center" }}
-            >
-              {pending && signing === a.id ? "İmzalanıyor…" : "İmzala"}
+      {filtered.length === 0 ? (
+        <div className={`glass ${s.nothing}`}>
+          <h2>Bu Mevkide Boşta Oyuncu Yok</h2>
+          <div>
+            <button type="button" className="btn" onClick={() => setFilter("ALL")}>
+              Tüm Mevkileri Göster
             </button>
           </div>
-        ))}
-      </div>
+        </div>
+      ) : (
+        <div className={`glass ${s.list}`}>
+          {filtered.map((a) => {
+            const affordable = a.signingFeeEur <= balanceEur;
+            return (
+              <article key={a.id} className={s.row} data-still>
+                <Shirt club={NO_CLUB} keeper={a.position === "GK"} size={48} />
+                <div className={s.who}>
+                  <Link href={`/player/${a.id}`}>{a.name}</Link>
+                  <span>
+                    {roleName(a.role)}, {a.age} yaş
+                  </span>
+                </div>
+                <span className={s.note}>{nationName(a.nationality)}</span>
+                <span className={s.ovr} title="Genel güç">
+                  {a.overall}
+                </span>
+                <div className={s.price}>
+                  <b>{fmtEUR(a.signingFeeEur)}</b>
+                  <span className="sr-only">imza parası</span>
+                </div>
+                <button type="button" className="btn" disabled={pending || !affordable} onClick={() => sign(a.id, a.name)}>
+                  {pending && signing === a.id ? "İmzalanıyor…" : affordable ? "İmzala" : "Bütçen Yetmiyor"}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </>
   );
 }

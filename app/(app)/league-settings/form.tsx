@@ -2,21 +2,22 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Check, TriangleAlert } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { updateLeagueSettings } from "./actions";
+import { TimeSelect } from "./time-select";
+import s from "./settings.module.css";
 
 export function LeagueSettingsForm({
   initial,
 }: {
   initial: {
     matchTime: string;
-    visibility: "private" | "public";
     commissionerOnlyAdvance: boolean;
     manualAdvanceEnabled: boolean;
   };
 }) {
   const [matchTime, setMatchTime] = useState(initial.matchTime);
-  const [visibility, setVisibility] = useState(initial.visibility);
   const [commOnly, setCommOnly] = useState(initial.commissionerOnlyAdvance);
   const [manualAdvance, setManualAdvance] = useState(initial.manualAdvanceEnabled);
   const [pending, startTransition] = useTransition();
@@ -25,7 +26,6 @@ export function LeagueSettingsForm({
 
   const dirty =
     matchTime !== initial.matchTime ||
-    visibility !== initial.visibility ||
     commOnly !== initial.commissionerOnlyAdvance ||
     manualAdvance !== initial.manualAdvanceEnabled;
 
@@ -33,155 +33,93 @@ export function LeagueSettingsForm({
     startTransition(async () => {
       const res = await updateLeagueSettings({
         matchTime,
-        visibility,
         commissionerOnlyAdvance: commOnly,
         manualAdvanceEnabled: manualAdvance,
       });
       if (!res.ok) {
-        toast({ icon: "⚠", title: "Kaydedilemedi", body: res.error, accent: "var(--danger)" });
+        toast({ icon: <TriangleAlert size={18} />, title: "Kaydedilemedi", body: res.error, accent: "var(--danger)" });
         return;
       }
       toast({
-        icon: "✅",
+        icon: <Check size={18} />,
         title: "Ayarlar güncellendi",
-        body: "Yeni ayarlar bir sonraki maç-gününden itibaren geçerli.",
+        body: matchTime !== initial.matchTime ? `Maçlar artık saat ${matchTime}.` : undefined,
         accent: "var(--emerald)",
       });
       router.refresh();
     });
   };
 
+  const reset = () => {
+    setMatchTime(initial.matchTime);
+    setCommOnly(initial.commissionerOnlyAdvance);
+    setManualAdvance(initial.manualAdvanceEnabled);
+  };
+
   return (
-    <div
-      style={{
-        background: "var(--panel)",
-        border: "1px solid var(--border)",
-        borderRadius: 12,
-        padding: 24,
-        display: "flex",
-        flexDirection: "column",
-        gap: 22,
-      }}
-    >
-      <Field label="Maç Saati" desc="Ligdeki maçlar her gün bu saatte oynanır.">
-        <input
-          className="input"
-          type="time"
-          value={matchTime}
-          onChange={(e) => setMatchTime(e.target.value)}
-          aria-label="Maç Saati"
-          style={{ maxWidth: 160, fontFamily: "var(--font-jetbrains)" }}
-        />
-      </Field>
+    <>
+      <div className={`glass ${s.card}`} data-no-reveal>
+        <div className={s.row} role="group" aria-labelledby="match-time">
+          <div>
+            <h2 id="match-time" className={s.label}>Maç Saati</h2>
+            <p className={s.desc}>
+              Ligin maçları her gün bu saatte oynanır. Değişince oynanmamış bütün maçlar yeni saate taşınır.
+            </p>
+          </div>
+          <TimeSelect value={matchTime} onChange={setMatchTime} />
+        </div>
 
-      <Field
-        label="Görünürlük"
-        desc="Davetle: yalnızca davet koduyla katılınır. Herkese açık: lig, katılınabilir ligler listesinde görünür."
-      >
-        <div style={{ display: "flex", gap: 8 }}>
-          <Pill
-            active={visibility === "private"}
-            onClick={() => setVisibility("private")}
-            label="Davetle"
-          />
-          <Pill
-            active={visibility === "public"}
-            onClick={() => setVisibility("public")}
-            label="Herkese Açık"
+        <div className={s.row} data-inline>
+          <div>
+            <h2 id="manual" className={s.label}>Haftayı Elle Oynat</h2>
+            <p className={s.desc}>
+              Ana sayfaya sıradaki haftayı hemen oynatan bir düğme ekler. Kapalıyken yalnız maç saati beklenir.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            className={s.switch}
+            aria-checked={manualAdvance}
+            aria-labelledby="manual"
+            onClick={() => setManualAdvance((v) => !v)}
           />
         </div>
-      </Field>
 
-      <Field
-        label="Manuel Oynatma Butonu"
-        desc="Normalde maçlar her gün seçilen saatte kendiliğinden oynanır. Açarsan ana sayfada bir sonraki haftayı hemen oynatan bir buton çıkar; hızlı bir tur için kullanışlı."
-      >
-        <div style={{ display: "flex", gap: 8 }}>
-          <Pill
-            active={!manualAdvance}
-            onClick={() => setManualAdvance(false)}
-            label="Kapalı (Yalnızca Otomatik)"
-          />
-          <Pill
-            active={manualAdvance}
-            onClick={() => setManualAdvance(true)}
-            label="Açık (Manuel ve Otomatik)"
-          />
-        </div>
-      </Field>
-
-      <Field
-        label="Manuel Oynatma Yetkisi"
-        desc="Buton açıksa onu kimin kullanabileceği: yalnızca ligi kuran mı, herkes mi."
-      >
-        <div style={{ display: "flex", gap: 8 }}>
-          <Pill
-            active={commOnly}
-            onClick={() => setCommOnly(true)}
-            label="Yalnızca Kurucu"
-          />
-          <Pill
-            active={!commOnly}
-            onClick={() => setCommOnly(false)}
-            label="Herkes"
-          />
-        </div>
-      </Field>
-
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={save}
-          disabled={!dirty || pending}
-        >
-          {pending ? "Kaydediliyor…" : "Değişiklikleri Kaydet"}
-        </button>
+        {manualAdvance && (
+          <div className={s.row} role="group" aria-labelledby="who">
+            <div>
+              <h2 id="who" className={s.label}>Kim Oynatabilir</h2>
+              <p className={s.desc}>
+                Düğmeyi ligde kimler görsün.
+              </p>
+            </div>
+            <div className={s.segments}>
+              <button type="button" aria-pressed={commOnly} onClick={() => setCommOnly(true)}>
+                Yalnız Kurucu
+              </button>
+              <button type="button" aria-pressed={!commOnly} onClick={() => setCommOnly(false)}>
+                Herkes
+              </button>
+            </div>
+          </div>
+        )}
       </div>
-    </div>
-  );
-}
 
-function Field({
-  label,
-  desc,
-  children,
-}: {
-  label: string;
-  desc: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      style={{ display: "flex", flexDirection: "column", gap: 8 }}
-    >
-      <span className="t-label">{label}</span>
-      <span style={{ fontSize: 13, color: "var(--muted)" }}>{desc}</span>
-      {children}
-    </div>
-  );
-}
-
-function Pill({
-  active,
-  onClick,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      className={`chip ${active ? "active" : ""}`}
-      onClick={onClick}
-      aria-pressed={active}
-      style={{ cursor: "pointer", padding: "8px 16px" }}
-    >
-      {label}
-    </button>
+      <div className={s.save}>
+        <p aria-live="polite">{dirty && "Kaydedilmemiş değişiklik var."}</p>
+        {dirty && (
+          <div>
+            <button type="button" className="btn btn-ghost" onClick={reset} disabled={pending}>
+              Vazgeç
+            </button>
+            <button type="button" className="btn btn-primary" onClick={save} disabled={pending}>
+              <Check size={17} strokeWidth={2} />
+              {pending ? "Kaydediliyor…" : "Kaydet"}
+            </button>
+          </div>
+        )}
+      </div>
+    </>
   );
 }

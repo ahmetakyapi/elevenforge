@@ -82,7 +82,7 @@ export async function sendTransferOffer(input: {
   if (amountCents < floor) {
     return {
       ok: false as const,
-      error: `Teklif en az €${(floor / 100 / 1_000_000).toFixed(1)}M olmalı.`,
+      error: `Teklif en az €${(floor / 100 / 1_000_000).toFixed(1).replace(".", ",")}M olmalı.`,
     };
   }
 
@@ -325,7 +325,7 @@ export async function respondToTransferOffer(input: {
     leagueId: ctx.league.id,
     clubId: offer.fromClubId,
     eventType: "transfer",
-    text: `${buyer?.name ?? "Bir kulüp"}, ${ctx.club.name} kulübünden ${p?.name ?? "bir oyuncu"} transferini bitirdi (€${(amount / 100 / 1_000_000).toFixed(1)}M).`,
+    text: `${buyer?.name ?? "Bir kulüp"}, ${ctx.club.name} kulübünden ${p?.name ?? "bir oyuncu"} transferini bitirdi (€${(amount / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
   });
 
   revalidatePath("/transfer");

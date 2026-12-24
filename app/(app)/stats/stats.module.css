@@ -1,0 +1,19 @@
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 24px; margin-top: 28px; }
+.pair > section { display: flex; flex-direction: column; min-width: 0; }
+.title { margin: 0 0 12px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+.list { flex: 1; margin: 0; padding: 8px; list-style: none; }
+.list a { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 6px 14px; border-radius: 14px; color: var(--text); text-decoration: none; transition: background 150ms var(--ease); }
+.list a:hover, .list a[data-me] { background: var(--panel-2); }
+.list i { width: 20px; font-style: normal; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.list a > span { flex: 1; min-width: 0; font-size: 14.5px; color: var(--muted); }
+.list a > span b { display: block; overflow: hidden; font-size: 16px; font-weight: 650; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.list strong { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.empty { flex: 1; margin: 0; padding: 24px; font-size: 15px; color: var(--muted); }
+/* Kart: rengi anlamın kendisi */
+.cards { display: inline-flex; gap: 14px; }
+.cards span { display: inline-flex; align-items: center; gap: 7px; }
+.cards span::before { content: ""; width: 10px; height: 14px; border-radius: 2px; background: #f5b800; }
+.cards span[data-red]::before { background: var(--danger); }
+@media (max-width: 760px) {
+  .pair { grid-template-columns: minmax(0, 1fr); margin-top: 22px; }
+}

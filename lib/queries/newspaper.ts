@@ -39,6 +39,8 @@ export type NewspaperData = {
   /** Pre-formatted in the league timezone — see formatInZone. */
   publishedAtLabel: string;
   crestLookup: CrestLookup;
+  /** The reader's own club: their match is printed first and larger. */
+  myClubId: string;
 } | null;
 
 export async function loadLatestNewspaper(
@@ -141,5 +143,6 @@ export async function loadLatestNewspaper(
       { day: "numeric", month: "long", year: "numeric" },
     ),
     crestLookup,
+    myClubId: ctx.club.id,
   };
 }

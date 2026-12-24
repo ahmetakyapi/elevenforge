@@ -1,19 +1,16 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { motion } from "framer-motion";
-import { Handshake } from "lucide-react";
+import { Check, CircleAlert } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { sendTransferOffer } from "@/app/(app)/transfer/offer-actions";
+import s from "./player.module.css";
 
-const EASE = [0.22, 1, 0.36, 1] as const;
+const M = 1_000_000;
 
 /**
- * Bid for a player who is not on the transfer list.
- *
- * This is the flow the game was missing entirely: previously the only way to
- * sign anybody was to wait for their club to list them, so every squad in the
- * league was effectively untouchable.
+ * Listede olmayan oyuncuya teklif. Bu akış yokken bir oyuncuyu almanın tek
+ * yolu kulübünün onu satışa çıkarmasını beklemekti.
  */
 export default function MakeOffer({
   playerId,
@@ -24,85 +21,70 @@ export default function MakeOffer({
   playerName: string;
   marketValueEur: number;
 }) {
-  const suggested = Math.max(1, Math.round((marketValueEur * 1.2) / 1_000_000));
+  const min = Math.max(1, Math.round((marketValueEur * 0.5) / M));
+  const suggested = Math.max(1, Math.round((marketValueEur * 1.2) / M));
   const [open, setOpen] = useState(false);
-  const [amountM, setAmountM] = useState(String(suggested));
+  const [amount, setAmount] = useState(String(suggested));
+  const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const pushToast = useToast();
+  const toast = useToast();
 
-  const minM = Math.max(1, Math.round((marketValueEur * 0.5) / 1_000_000));
-
-  function submit() {
-    const amountEur = Number(amountM) * 1_000_000;
-    if (!Number.isFinite(amountEur) || amountEur <= 0) {
-      pushToast({ title: "Geçersiz tutar", accent: "var(--danger)" });
+  const submit = () => {
+    const value = Number(amount.replace(",", "."));
+    if (!Number.isFinite(value) || value <= 0) {
+      setError("Milyon euro olarak bir tutar yaz.");
       return;
     }
+    setError(null);
     startTransition(async () => {
-      const res = await sendTransferOffer({ playerId, amountEur });
-      if (res.ok) {
-        pushToast({
-          title: "Teklif gönderildi",
-          body: `${playerName} için ${amountM}M € teklif ettin.`,
-          accent: "var(--emerald)",
-        });
-        setOpen(false);
-      } else {
-        pushToast({ title: "Teklif reddedildi", body: res.error, accent: "var(--danger)" });
+      const res = await sendTransferOffer({ playerId, amountEur: Math.round(value * M) });
+      if (!res.ok) {
+        setError(res.error);
+        toast({ icon: <CircleAlert size={18} />, title: "Teklif Gönderilemedi", body: res.error, accent: "var(--danger)" });
+        return;
       }
+      toast({
+        icon: <Check size={18} />,
+        title: "Teklif Gönderildi",
+        body: `${playerName} için €${amount}M teklif ettin.`,
+        accent: "var(--emerald)",
+      });
+      setOpen(false);
     });
-  }
+  };
 
   if (!open) {
     return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="btn btn-primary"
-      >
-        <Handshake size={15} /> Teklif Yap
+      <button type="button" onClick={() => setOpen(true)} className="btn btn-primary">
+        Teklif Yap
       </button>
     );
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25, ease: EASE }}
-      className="rounded-xl border border-accent/30 bg-accent/5 p-3"
+    <form
+      className={s.offer}
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+      onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
     >
-      <p className="mb-2 text-[13px] text-text-2">
-        {playerName} için kulübüne teklif götür. En az{" "}
-        <strong className="text-text">{minM}M €</strong> olmalı.
+      <label className={s.amount}>
+        <span aria-hidden>€</span>
+        <input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Teklif, milyon euro" aria-invalid={!!error} aria-describedby="offer-note" />
+        <span>milyon</span>
+      </label>
+      <button type="submit" disabled={pending} className="btn btn-primary">
+        {pending ? "Gönderiliyor…" : "Teklifi Gönder"}
+      </button>
+      <button type="button" onClick={() => setOpen(false)} className="btn btn-ghost">
+        Vazgeç
+      </button>
+      <p id="offer-note" data-error={error ? true : undefined}>
+        {error ?? `En az €${min}M. Kulübünü ikna etmek için önerimiz €${suggested}M.`}
       </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="number"
-          min={minM}
-          value={amountM}
-          onChange={(e) => setAmountM(e.target.value)}
-          aria-label="Teklif, milyon euro"
-          className="input t-mono"
-          style={{ width: 112, padding: "7px 10px" }}
-        />
-        <span className="text-[12px] text-muted">milyon €</span>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={submit}
-          className="btn btn-sm btn-primary"
-        >
-          Gönder
-        </button>
-        <button
-          type="button"
-          onClick={() => setOpen(false)}
-          className="btn btn-sm"
-        >
-          Vazgeç
-        </button>
-      </div>
-    </motion.div>
+    </form>
   );
 }

@@ -36,6 +36,8 @@ export type PlayerDetail = {
   clubId: string | null;
   clubName: string | null;
   clubColor: string | null;
+  clubColor2: string | null;
+  clubShort: string | null;
   history: Array<{
     fromClubName: string | null;
     toClubName: string;
@@ -120,6 +122,8 @@ export async function loadPlayerDetail(
     clubId: club?.id ?? null,
     clubName: club?.name ?? null,
     clubColor: club?.color ?? null,
+    clubColor2: club?.color2 ?? null,
+    clubShort: club?.shortName ?? null,
     history: transferRows.map((t) => ({
       fromClubName: t.fromClubId ? clubNameMap.get(t.fromClubId) ?? null : null,
       toClubName: clubNameMap.get(t.toClubId) ?? "?",

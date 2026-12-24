@@ -14,10 +14,10 @@
  * shape is `{ theme, accent }`; accent is preserved on write so toggling the
  * theme does not silently reset someone's accent colour.
  */
-import { useEffect, useState, type MouseEvent } from "react";
+import { useSyncExternalStore, type MouseEvent } from "react";
+import { Moon, Sun } from "lucide-react";
 
 let activeTransition: ViewTransition | null = null;
-import { Moon, Sun } from "lucide-react";
 
 const STORAGE_KEY = "ef.tweaks";
 type Theme = "dark" | "light";
@@ -34,20 +34,16 @@ function readTheme(): Theme {
   }
 }
 
-export function ThemeToggle({ compact = false }: { compact?: boolean }) {
-  // Server and first client render must agree, so the real value is only read
-  // after mount — the usual next-themes hydration guard, applied by hand
-  // because this app stamps the attribute itself.
-  const [mounted, setMounted] = useState(false);
-  const [theme, setTheme] = useState<Theme>("dark");
+function subscribe(onChange: () => void) {
+  window.addEventListener("ef:look", onChange);
+  return () => window.removeEventListener("ef:look", onChange);
+}
 
-  useEffect(() => {
-    setTheme(readTheme());
-    setMounted(true);
-  }, []);
+export function ThemeToggle() {
+  // Sunucu koyu çizer; gerçek değer bağlanınca depodan okunur.
+  const theme = useSyncExternalStore(subscribe, readTheme, () => null);
 
   const apply = (next: Theme) => {
-    setTheme(next);
     document.documentElement.setAttribute("data-theme", next);
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -59,6 +55,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
     } catch {
       /* storage blocked — the attribute is still applied for this session */
     }
+    window.dispatchEvent(new Event("ef:look"));
   };
 
   /*
@@ -98,29 +95,14 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       onClick={(e) => switchWithReveal(e, isLight ? "dark" : "light")}
       title={label}
       aria-label={label}
-      // Before mount the value is a guess, so the icon is held back rather
-      // than flashing the wrong one.
-      aria-pressed={mounted ? isLight : undefined}
-      style={{
-        width: compact ? 34 : 36,
-        height: compact ? 34 : 36,
-        borderRadius: 10,
-        border: "1px solid var(--border)",
-        background: "var(--panel)",
-        color: "var(--muted)",
-        cursor: "pointer",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        transition: "color var(--t) var(--ease), background var(--t) var(--ease)",
-        opacity: mounted ? 1 : 0,
-      }}
+      aria-pressed={theme ? isLight : undefined}
+      className="btn btn-ghost"
+      style={{ width: 44, padding: 0, opacity: theme ? 1 : 0 }}
     >
       {isLight ? (
-        <Moon size={16} strokeWidth={1.8} />
+        <Moon size={18} strokeWidth={1.7} />
       ) : (
-        <Sun size={16} strokeWidth={1.8} />
+        <Sun size={18} strokeWidth={1.7} />
       )}
     </button>
   );

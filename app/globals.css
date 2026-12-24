@@ -5,21 +5,33 @@
    Ported from design-reference/source/tokens.css
    ─────────────────────────────────────────────────────────── */
 
+/* Vurgu ayrı durur: açık temadaki gece sahneleri (`data-theme="dark"` taşıyan
+   bölüm) renkleri geri alır ama kullanıcının seçtiği vurguyu değiştirmez. */
 :root {
-  --bg: #04070d;
-  --bg-2: #070b14;
-  --panel: rgba(255, 255, 255, 0.02);
-  --panel-2: rgba(255, 255, 255, 0.035);
-  --panel-hover: rgba(255, 255, 255, 0.05);
-  --border: rgba(255, 255, 255, 0.08);
+  --accent: var(--indigo);
+  --accent-2: var(--emerald);
+  /* Dolgulu düğmenin zemini ve üstündeki yazı: vurgu rengi metin olarak
+     parlak kalır, dolguda 4.5:1 tutacak kadar koyulaşır. */
+  --accent-fill: #5558e8;
+  --on-accent: #ffffff;
+}
+
+:root,
+[data-theme="dark"] {
+  --bg: #0b0d12;
+  --bg-2: #0f1218;
+  --panel: #12151c;
+  --panel-2: #1a1e27;
+  --panel-hover: #212632;
+  --border: rgba(255, 255, 255, 0.075);
   --border-strong: rgba(255, 255, 255, 0.14);
-  --text: #f4f5f7;
-  --text-2: #c7ccd8;
-  --muted: #8b92a5;
+  --text: #f2f4f8;
+  --text-2: #c2c8d4;
+  --muted: #929aab;
   /* Readable as small text, not just as a hairline. At #5a6172 this measured
      3.25:1 against the page and it is used for real copy — the cup bracket's
      "?", the fixture card's "vs", secondary figures in the squad table. */
-  --muted-2: #7b8497;
+  --muted-2: #8791a3;
 
   --indigo: #6366f1;
   --emerald: #10b981;
@@ -50,9 +62,6 @@
   --pos-mid: #10b981;
   --pos-fwd: #ef4444;
 
-  --accent: var(--indigo);
-  --accent-2: var(--emerald);
-
   --r-xs: 6px;
   --r-sm: 10px;
   --r-md: 14px;
@@ -68,7 +77,7 @@
   --shadow-md: 0 6px 24px -8px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 20px 40px -16px rgba(0, 0, 0, 0.6), 0 4px 12px rgba(0, 0, 0, 0.4);
   --shadow-xl: 0 32px 64px -20px rgba(0, 0, 0, 0.7), 0 8px 20px rgba(0, 0, 0, 0.45);
-  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-inset: none;
 
   --glow-indigo: 0 0 0 1px rgba(99, 102, 241, 0.3), 0 8px 32px -12px rgba(99, 102, 241, 0.4);
   --glow-emerald: 0 0 0 1px rgba(16, 185, 129, 0.3), 0 8px 32px -12px rgba(16, 185, 129, 0.4);
@@ -103,7 +112,12 @@
   --sp-12: 48px;
   --sp-16: 64px;
 
-  --maxw: 1440px;
+  /* Bütün sayfalar ve üst çubuk aynı sütunda durur. */
+  --page: 1120px;
+  --maxw: 1120px;
+  /* Sayfanın üstünde yüzen yüzey (menü, pencere). */
+  --raised: #191d26;
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 24px 56px -16px rgba(0, 0, 0, 0.7);
 }
 
 /*
@@ -130,12 +144,14 @@
  * by flipping the same values.
  */
 [data-theme="light"] {
-  --bg: #eceff5;
-  --bg-2: #e3e8f0;
+  --raised: #ffffff;
+  --shadow-pop: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 24px 56px -20px rgba(15, 23, 42, 0.28);
+  --bg: #f3f5f8;
+  --bg-2: #eaedf2;
   --panel: #ffffff;
-  --panel-2: #f3f5f9;
-  --panel-hover: #eaeef6;
-  --border: rgba(15, 23, 42, 0.1);
+  --panel-2: #eff2f6;
+  --panel-hover: #e8ecf2;
+  --border: rgba(15, 23, 42, 0.09);
   --border-strong: rgba(15, 23, 42, 0.2);
   --text: #0f172a;
   --text-2: #334155;
@@ -175,19 +191,19 @@
  * 3.88:1 on the standings heading. The panel now sets a `data-accent` key and
  * the pairing lives here, next to the theme it belongs to.
  */
-[data-accent="indigo"] { --accent: #6366f1; --accent-2: #10b981; }
-[data-accent="emerald"] { --accent: #10b981; --accent-2: #22d3ee; }
-[data-accent="cyan"] { --accent: #22d3ee; --accent-2: #6366f1; }
-[data-accent="gold"] { --accent: #facc15; --accent-2: #f59e0b; }
+[data-accent="indigo"] { --accent: #6366f1; --accent-2: #10b981; --accent-fill: #5558e8; --on-accent: #ffffff; }
+[data-accent="emerald"] { --accent: #10b981; --accent-2: #22d3ee; --accent-fill: #10b981; --on-accent: #04130d; }
+[data-accent="cyan"] { --accent: #22d3ee; --accent-2: #6366f1; --accent-fill: #22d3ee; --on-accent: #04161a; }
+[data-accent="gold"] { --accent: #facc15; --accent-2: #f59e0b; --accent-fill: #facc15; --on-accent: #171203; }
 /* The tweaks panel offered "rose" but no rule existed, so picking it silently
    kept the previous accent. */
-[data-accent="rose"] { --accent: #f43f5e; --accent-2: #6366f1; }
+[data-accent="rose"] { --accent: #f43f5e; --accent-2: #6366f1; --accent-fill: #e11d48; --on-accent: #ffffff; }
 
-[data-theme="light"][data-accent="indigo"] { --accent: #4338ca; --accent-2: #047857; }
-[data-theme="light"][data-accent="emerald"] { --accent: #047857; --accent-2: #0e7490; }
-[data-theme="light"][data-accent="cyan"] { --accent: #0e7490; --accent-2: #4338ca; }
-[data-theme="light"][data-accent="gold"] { --accent: #8a5a06; --accent-2: #b45309; }
-[data-theme="light"][data-accent="rose"] { --accent: #be123c; --accent-2: #4338ca; }
+[data-theme="light"][data-accent="indigo"] { --accent: #4338ca; --accent-2: #047857; --accent-fill: #4338ca; --on-accent: #ffffff; }
+[data-theme="light"][data-accent="emerald"] { --accent: #047857; --accent-2: #0e7490; --accent-fill: #047857; --on-accent: #ffffff; }
+[data-theme="light"][data-accent="cyan"] { --accent: #0e7490; --accent-2: #4338ca; --accent-fill: #0e7490; --on-accent: #ffffff; }
+[data-theme="light"][data-accent="gold"] { --accent: #8a5a06; --accent-2: #b45309; --accent-fill: #8a5a06; --on-accent: #ffffff; }
+[data-theme="light"][data-accent="rose"] { --accent: #be123c; --accent-2: #4338ca; --accent-fill: #be123c; --on-accent: #ffffff; }
 
 /* Tailwind v4 — expose CSS vars as utility colors */
 @theme inline {
@@ -213,7 +229,7 @@
 
   --font-display: var(--font-manrope);
   --font-sans: var(--font-manrope);
-  --font-mono: var(--font-jetbrains);
+  --font-mono: ui-monospace, Menlo, monospace;
 }
 
 * { box-sizing: border-box; }
@@ -228,22 +244,17 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* Typography scale — stick to these classes instead of inline fontSize.
    Every size is line-height + letter-spacing tuned so headings read
    crisply without manual kerning. */
-.t-display-xl { font-family: var(--font-manrope); font-weight: 800; font-size: clamp(56px, 9vw, 96px); letter-spacing: -0.035em; line-height: 0.95; }
-.t-display { font-weight: 800; letter-spacing: -0.03em; line-height: 1; font-size: clamp(40px, 6vw, 64px); }
 .t-h1 { font-weight: 700; font-size: 34px; letter-spacing: -0.02em; line-height: 1.08; }
 .t-h2 { font-weight: 600; font-size: 22px; letter-spacing: -0.015em; line-height: 1.2; }
 .t-h3 { font-weight: 600; font-size: 17px; letter-spacing: -0.01em; line-height: 1.25; }
-.t-h4 { font-weight: 600; font-size: 15px; letter-spacing: -0.005em; line-height: 1.3; }
-.t-body-lg { font-weight: 500; font-size: 16px; line-height: 1.55; }
-.t-body { font-weight: 500; font-size: 14px; line-height: 1.5; }
 .t-small { font-weight: 500; font-size: 13px; color: var(--text-2); line-height: 1.45; }
-.t-mono { font-family: var(--font-jetbrains), ui-monospace, Menlo, monospace; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.t-mono { font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 /* Small labels (field names, stat captions, card headers). These used to
    be 10–11px, UPPERCASE and tracked 0.12–0.16em in --muted: a texture
    rather than something you read. They are now normal-case sans at a size you can actually read, with the secondary text colour; the
@@ -255,182 +266,61 @@ body {
 
 /* Gradient text — for premium hero headlines. Falls back to solid on
    browsers that don't support background-clip:text. */
-.t-gradient {
-  background: linear-gradient(180deg, var(--text) 0%, color-mix(in oklab, var(--text) 55%, transparent) 120%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-}
-.t-gradient-accent {
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-}
 
-/* Glass card — base + elevation variants. The inset highlight sells the
-   glass metaphor without heavy drop shadow. Hover state lifts + grows
-   the highlight so the card feels like it's breathing. */
-.glass {
-  background:
-    radial-gradient(520px circle at var(--mx, 50%) var(--my, -40%), color-mix(in oklab, var(--accent) var(--spot-a, 0%), transparent), transparent 62%),
-    var(--panel);
-  border: 1px solid var(--border);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-inset);
-  transition: background-color var(--t) var(--ease), border-color var(--t) var(--ease), transform var(--t) var(--ease), box-shadow var(--t) var(--ease), --spot-a 420ms var(--ease);
-}
-.glass:hover { background-color: var(--panel-2); border-color: var(--border-strong); }
-.glass-hover:hover { transform: translateY(-1px); box-shadow: var(--shadow-md), var(--shadow-inset); }
+/* Yüzey: çerçevesiz ve düz. Sayfadan bir ton ayrılır, o kadar. */
+.glass { background: var(--panel); border-radius: 18px; }
 
-/* Elevation variants */
-.glass-elevated {
-  background: var(--panel-2);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-md), var(--shadow-inset);
-}
-.glass-flat {
-  background: color-mix(in oklab, var(--panel) 50%, transparent);
-  border-color: color-mix(in oklab, var(--border) 70%, transparent);
-  box-shadow: none;
-}
-.glass-hero {
-  background: linear-gradient(180deg, color-mix(in oklab, var(--panel-2) 110%, transparent) 0%, var(--panel) 80%);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-lg), var(--shadow-inset);
-}
-.glass-interactive {
-  cursor: pointer;
-}
-.glass-interactive:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-lg), var(--shadow-inset), 0 0 0 1px color-mix(in oklab, var(--accent) 20%, transparent);
-  border-color: color-mix(in oklab, var(--accent) 25%, var(--border-strong));
-}
-.glass-interactive:active { transform: translateY(0); transition: transform 60ms var(--ease-in); }
-
-/* Buttons — refined with 8px grid spacing and a subtle inner highlight
-   that carries the glass metaphor into actionable elements. Primary
-   button reads as the single clear path to action on any screen. */
+/* Düğmeler: ekranda tek dolgulu düğme olur; öne çıkmasını parlaklık değil,
+   tek oluşu sağlar. */
 .btn {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 10px 16px;
-  border-radius: 10px;
-  font-family: var(--font-manrope); font-weight: 600; font-size: 14px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-family: inherit; font-weight: 650; font-size: 14.5px;
   cursor: pointer;
-  border: 1px solid var(--border);
-  background: var(--panel);
+  border: 0;
+  background: var(--panel-2);
   color: var(--text);
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
-              transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease),
-              color var(--t-fast) var(--ease);
+  transition: background 150ms var(--ease), color 150ms var(--ease), scale 150ms var(--ease);
   white-space: nowrap;
   user-select: none;
-  box-shadow: var(--shadow-inset);
 }
-.btn:hover {
-  transform: translateY(-1px);
-  background: var(--panel-hover);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-md), var(--shadow-inset);
-}
-.btn:active { transform: translateY(0); transition-duration: 60ms; }
+.btn:hover { background: var(--panel-hover); }
+.btn:active { scale: 0.97; }
 .btn > svg { flex-shrink: 0; }
-
-.btn-primary {
-  background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 92%, white 8%), var(--accent));
-  border-color: color-mix(in oklab, var(--accent) 80%, black 20%);
-  color: white;
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,0.25),
-    0 8px 20px -8px color-mix(in oklab, var(--accent) 55%, transparent),
-    0 2px 6px -2px color-mix(in oklab, var(--accent) 40%, transparent);
-}
-.btn-primary:hover {
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,0.3),
-    0 14px 32px -8px color-mix(in oklab, var(--accent) 65%, transparent),
-    0 4px 10px -2px color-mix(in oklab, var(--accent) 45%, transparent);
-}
-.btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); box-shadow: none; }
-.btn-ghost:hover { background: var(--panel); border-color: var(--border); color: var(--text); box-shadow: var(--shadow-inset); }
-.btn-outline {
-  background: transparent;
-  border-color: color-mix(in oklab, var(--accent) 50%, var(--border));
-  color: var(--accent);
-}
-.btn-outline:hover {
-  background: color-mix(in oklab, var(--accent) 10%, transparent);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.btn-danger {
-  background: linear-gradient(180deg, color-mix(in oklab, var(--danger) 92%, white 8%), var(--danger));
-  border-color: color-mix(in oklab, var(--danger) 80%, black 20%);
-  color: white;
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,0.2),
-    0 8px 20px -8px color-mix(in oklab, var(--danger) 55%, transparent);
-}
-.btn-sm { padding: 7px 12px; font-size: 13px; border-radius: 8px; gap: 6px; }
-.btn-lg { padding: 14px 22px; font-size: 15px; border-radius: 12px; }
-.btn-xl { padding: 18px 28px; font-size: 16px; border-radius: 14px; }
-.btn-icon { padding: 8px; gap: 0; }
+.btn-primary { background: var(--accent-fill); color: var(--on-accent); }
+.btn-primary:hover { background: color-mix(in oklab, var(--accent-fill) 88%, white); }
+.btn-ghost { background: transparent; color: var(--text-2); }
+.btn-ghost:hover { background: var(--panel-2); color: var(--text); }
+.btn-outline { background: transparent; color: var(--accent); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.btn-outline:hover { background: color-mix(in oklab, var(--accent) 9%, transparent); }
+.btn-sm { min-height: 40px; padding: 0 14px; font-size: 14px; border-radius: 10px; gap: 6px; }
+.btn-lg { min-height: 50px; padding: 0 24px; font-size: 16px; }
 .btn:disabled,
 .btn[disabled] {
   opacity: 0.55;
-  cursor: not-allowed;
+  cursor: default;
   transform: none;
   pointer-events: none;
 }
 
-/* Chips / Pills — tighter, with a refined active pulse that uses the
-   accent tint rather than a hard background fill. */
+/* Seçim hapı: seçili olan yalnız ton değiştirir. */
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 11px;
-  border-radius: 999px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
   background: var(--panel-2);
-  border: 1px solid var(--border);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-2);
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
-              color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-spring);
+  transition: background 150ms var(--ease), color 150ms var(--ease);
   white-space: nowrap;
 }
-.chip:hover:not(.active) { color: var(--text); border-color: var(--border-strong); }
-.chip.active {
-  background: color-mix(in oklab, var(--accent) 18%, var(--panel));
-  border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
-  color: var(--text);
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--accent) 30%, transparent);
-}
-.chip-sm { padding: 3px 9px; font-size: 12px; }
-.chip-lg { padding: 7px 14px; font-size: 13px; }
-/* Status variant */
-.chip-success { background: color-mix(in oklab, var(--emerald) 14%, transparent); border-color: color-mix(in oklab, var(--emerald) 35%, var(--border)); color: var(--emerald); }
-.chip-warn { background: color-mix(in oklab, var(--warn) 14%, transparent); border-color: color-mix(in oklab, var(--warn) 35%, var(--border)); color: var(--warn); }
-.chip-danger { background: color-mix(in oklab, var(--danger) 14%, transparent); border-color: color-mix(in oklab, var(--danger) 35%, var(--border)); color: var(--danger); }
-.chip-gold { background: color-mix(in oklab, var(--gold) 14%, transparent); border-color: color-mix(in oklab, var(--gold) 35%, var(--border)); color: var(--gold); }
-
-/* Radial corner glows (global bg) */
-.app-bg {
-  position: fixed; inset: 0; pointer-events: none; z-index: 0;
-  background:
-    radial-gradient(900px 600px at 0% 0%, color-mix(in oklab, var(--accent) 14%, transparent) 0%, transparent 60%),
-    radial-gradient(900px 600px at 100% 100%, color-mix(in oklab, var(--accent-2) 12%, transparent) 0%, transparent 60%),
-    radial-gradient(600px 400px at 100% 0%, color-mix(in oklab, var(--cyan) 6%, transparent) 0%, transparent 60%);
-}
-[data-theme="light"] .app-bg {
-  background:
-    radial-gradient(900px 600px at 0% 0%, color-mix(in oklab, var(--accent) 10%, transparent) 0%, transparent 60%),
-    radial-gradient(900px 600px at 100% 100%, color-mix(in oklab, var(--accent-2) 8%, transparent) 0%, transparent 60%);
-}
+.chip:hover:not(.active) { color: var(--text); background: var(--panel-hover); }
+.chip.active { background: var(--text); color: var(--bg); }
 
 /* Scrollbar — slim, subtle, accent-aware on hover. */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -449,38 +339,36 @@ body {
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 
 /* Divider */
-.divider { height: 1px; background: var(--border); width: 100%; }
-.v-divider { width: 1px; background: var(--border); align-self: stretch; }
 
 /* Form inputs — cleaner baseline + accent ring on focus. */
 .input {
-  background: var(--panel);
-  border: 1px solid var(--border);
+  background: var(--panel-2);
+  border: 1px solid transparent;
   color: var(--text);
   font-family: var(--font-manrope);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
-  padding: 10px 14px;
-  border-radius: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
   outline: none;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   width: 100%;
-  box-shadow: var(--shadow-inset);
 }
 .input::placeholder { color: var(--muted-2); }
 .input:hover:not(:focus) { border-color: var(--border-strong); }
 .input:focus {
   border-color: color-mix(in oklab, var(--accent) 65%, var(--border));
   background: var(--panel-2);
-  box-shadow: var(--shadow-inset), 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
 }
 .input.valid {
   border-color: color-mix(in oklab, var(--emerald) 55%, var(--border));
-  box-shadow: var(--shadow-inset), 0 0 0 3px color-mix(in oklab, var(--emerald) 15%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--emerald) 15%, transparent);
 }
 .input.invalid {
   border-color: color-mix(in oklab, var(--danger) 55%, var(--border));
-  box-shadow: var(--shadow-inset), 0 0 0 3px color-mix(in oklab, var(--danger) 15%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 15%, transparent);
 }
 
 /* Global keyboard focus ring — only on :focus-visible so mouse clicks
@@ -500,128 +388,6 @@ a:focus-visible,
   outline-offset: 1px;
 }
 
-/* ───────────────────────────────────────────────────────────────
-   Top bar links. Breakpoints live here, not in inline styles, so the bar
-   can shed width in steps — see the comment on NAV_MAIN in
-   components/layout/nav-items.ts for the measurements behind them.
-─────────────────────────────────────────────────────────────── */
-.topnav-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  border-radius: 8px;
-  font-family: var(--font-manrope);
-  font-weight: 600;
-  font-size: 13.5px;
-  text-decoration: none;
-  white-space: nowrap;
-  color: var(--muted);
-  border: 1px solid transparent;
-  transition: color var(--t) var(--ease), background-color var(--t) var(--ease), border-color var(--t) var(--ease);
-}
-.topnav-link:hover { color: var(--text); }
-.topnav-link[data-active] {
-  color: var(--text);
-  background: color-mix(in oklab, var(--accent) 12%, var(--panel));
-  border-color: color-mix(in oklab, var(--accent) 30%, var(--border));
-}
-/* The overflow menu repeats the tier-2 links, but only where the bar drops them. */
-.topnav-overflow-tier-2 { display: none !important; }
-@media (max-width: 1499px) {
-  .topnav-link { padding: 8px 11px; }
-  .topnav-link-icon { display: none; }
-}
-@media (max-width: 1279px) {
-  /* The notification toggle keeps its icon; the words come back at 1280px. */
-  .btn-label-compact-hidden { display: none !important; }
-}
-@media (max-width: 1179px) {
-  .topnav-tier-2 { display: none; }
-  .topnav-overflow-tier-2 { display: flex !important; }
-  .nav-overflow-btn[data-active-tier2] {
-    color: var(--accent) !important;
-    background: color-mix(in oklab, var(--accent) 14%, transparent) !important;
-  }
-}
-
-/* Standings + dense-table row hover — lightens the row as a whole so
-   the cursor has a clear focus anchor on long tables. */
-.standings-row:hover:not([data-is-me]) {
-  background: color-mix(in oklab, var(--panel-hover) 70%, transparent) !important;
-}
-.standings-row[data-is-me]:hover {
-  background: color-mix(in oklab, var(--accent) 16%, transparent) !important;
-}
-
-/* Finans: income and expense sit side by side, stacked on a phone. */
-@media (max-width: 760px) {
-  [data-finance-cols] { grid-template-columns: minmax(0, 1fr) !important; }
-}
-
-/* The theme button must not sit on the mobile tab bar.
-
-   It is fixed at bottom-right with zIndex 900; the bar is zIndex 50. On a
-   phone that put a 40px circle directly over the last tab, so tapping "Maç"
-   opened the theme panel instead. Lift it clear of the bar's height. */
-@media (max-width: 899px) {
-  .tweaks-fab {
-    bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
-  }
-}
-
-/* Cup bracket connectors.
-
-   Without them the four columns are four unrelated lists and the reader has
-   to infer which quarter-final a last-16 tie feeds. The stub on the right of
-   every tie plus the stub on the left of the next round's tie join into one
-   line across the column gap, which is what makes a bracket look like a
-   bracket. Drawn with pseudo-elements so no extra DOM is needed and the
-   ties stay a plain flex column. */
-.cup-tie::after,
-.cup-tie::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  width: 13px;
-  height: 1px;
-  background: color-mix(in oklab, var(--border-strong) 100%, var(--muted) 35%);
-}
-.cup-tie::after { right: -13px; }
-.cup-tie::before { left: -13px; }
-/* The final has nothing after it — the winner is the end of the line. */
-[data-cup-bracket] > div:last-child .cup-tie::after { display: none; }
-[data-cup-bracket] > div:first-child .cup-tie::before { display: none; }
-
-@media (max-width: 900px) {
-  [data-cup-bracket] {
-    grid-template-columns: minmax(0, 1fr) !important;
-    min-height: 0 !important;
-  }
-  .cup-round { gap: 12px; }
-  .cup-tie::after,
-  .cup-tie::before { display: none; }
-}
-
-/* Squad table rows. */
-.squad-row { transition: background var(--t-fast) var(--ease); }
-.squad-row:hover { background: color-mix(in oklab, var(--panel-hover) 80%, transparent) !important; }
-
-/* Rival squad rows on /club/[id] — the whole row is the offer link. */
-.club-squad-row {
-  transition: background var(--t-fast) var(--ease);
-}
-.club-squad-row:hover {
-  background: color-mix(in oklab, var(--panel-hover) 75%, transparent) !important;
-}
-
-/* The club page runs squad + sidebar side by side; one column below that. */
-@media (max-width: 900px) {
-  [data-club-layout] {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-}
-
 /* Bar (progress, fitness, etc) */
 .bar { height: 4px; border-radius: 999px; background: var(--border); overflow: hidden; }
 /* Callers set --fill (0-1). Scaling beats animating width: no relayout. */
@@ -631,67 +397,16 @@ a:focus-visible,
 /* Keyframes */
 @keyframes pulse-accent { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes slide-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes slide-in-right { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
-/* Centred modal: scale up from slightly small, rather than sliding from the
-   bottom edge like a mobile sheet. */
-@keyframes modal-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.985); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-/* While a modal is open the page behind it must not scroll — otherwise the
-   wheel moves the background and the dialog appears to jump. */
-body[data-modal-open="true"] { overflow: hidden; }
-
 @keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
-
-.anim-slide-up { animation: slide-up var(--t) var(--ease) both; }
-.anim-slide-in-right { animation: slide-in-right var(--t) var(--ease) both; }
 
 /* One line of the squad board. The hover has to be quiet: thirty of these
    sit in four columns, and anything with a shadow or a lift turns the page
    into a field of moving parts as the cursor crosses it. */
-.squad-board-row { transition: background-color 140ms var(--ease); }
-.squad-board-row:hover { background: var(--panel-hover) !important; }
-.squad-board-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-
-/* Compact button — transport controls, inline row actions. Sized off the
-   base .btn so it inherits every state (hover, focus ring, disabled). */
-.btn-sm { padding: 5px 10px; font-size: 12px; gap: 5px; border-radius: 9px; }
-.btn-sm > svg { width: 14px; height: 14px; }
 
 /* A goal is the only moment in a match report that earns a flourish. The
    card lands with a short overshoot and a green wash that fades out; nothing
    loops, so a finished feed is completely still. */
-@keyframes goal-land {
-  0%   { opacity: 0; transform: translateY(10px) scale(0.97); }
-  55%  { opacity: 1; transform: translateY(0) scale(1.015); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes goal-wash {
-  0%   { opacity: 0.5; }
-  100% { opacity: 0; }
-}
-.replay-goal { animation: goal-land 520ms var(--ease) both; position: relative; }
-.replay-goal::after {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border-radius: 16px;
-  pointer-events: none;
-  background: radial-gradient(
-    120% 140% at 12% 50%,
-    color-mix(in oklab, var(--emerald) 45%, transparent),
-    transparent 65%
-  );
-  animation: goal-wash 900ms var(--ease) both;
-}
-@media (prefers-reduced-motion: reduce) {
-  .replay-goal, .replay-goal::after { animation: none; }
-  .replay-goal::after { display: none; }
-}
 
 /* ───────────────────────────────────────────────────────────────
    Route transitions — fade + lift on page enter.
@@ -760,9 +475,6 @@ body[data-modal-open="true"] { overflow: hidden; }
 }
 
 /* Responsive helpers (matches prototype) */
-@media (max-width: 899px) {
-  .desktop-only { display: none !important; }
-}
 
 /* The (app) shell is at least a window tall so short pages keep the footer
    at the bottom. Below 900px the fixed bottom nav (~70px with the iOS home
@@ -776,9 +488,6 @@ body[data-modal-open="true"] { overflow: hidden; }
 }
 @media (min-width: 761px) and (max-width: 899px) {
   .app-shell { margin-bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
-}
-@media (min-width: 900px) {
-  .mobile-only { display: none !important; }
 }
 
 /* ───────────────────────────────────────────────────────────────
@@ -795,7 +504,7 @@ body[data-modal-open="true"] { overflow: hidden; }
 ─────────────────────────────────────────────────────────────── */
 @media (max-width: 760px) {
   html, body {
-    overflow-x: hidden;
+    overflow-x: clip;
     max-width: 100vw;
   }
   /*
@@ -867,8 +576,7 @@ body[data-modal-open="true"] { overflow: hidden; }
   [style*="grid-template-columns:minmax(0, 1.3fr) minmax(0, 1fr)"],
   [style*="grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr)"],
   [style*="grid-template-columns:minmax(0, 1.4fr) minmax(0, 1fr)"],
-  [style*="grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr)"],
-  [data-tactic-layout] {
+  [style*="grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr)"] {
     /*
       minmax(0, 1fr), NOT 1fr.
 
@@ -886,13 +594,7 @@ body[data-modal-open="true"] { overflow: hidden; }
     */
     grid-template-columns: minmax(0, 1fr) !important;
   }
-  [style*="grid-template-columns:minmax(0, 1.4fr) minmax(0, 1fr)"] > *,
-  [style*="grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr)"] > *,
-  [style*="grid-template-columns:minmax(0, 1.3fr) minmax(0, 1fr)"] > *,
-  [style*="grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr)"] > *,
-  [style*="grid-template-columns:1fr 1fr"] > *,
-  [style*="grid-template-columns: 1fr 1fr"] > *,
-  [data-tactic-layout] > * {
+  [style*="grid-template-columns:minmax(0, 1.4fr) minmax(0, 1fr)"] > *, [style*="grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr)"] > *, [style*="grid-template-columns:minmax(0, 1.3fr) minmax(0, 1fr)"] > *, [style*="grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr)"] > *, [style*="grid-template-columns:1fr 1fr"] > *, [style*="grid-template-columns: 1fr 1fr"] > * {
     min-width: 0;
   }
   [style*="grid-template-columns:repeat(4"],
@@ -902,27 +604,11 @@ body[data-modal-open="true"] { overflow: hidden; }
   /* The squad board's rows (shirt no. · name · three ratings · OVR) need
      more than half a phone's width — at two-up the names were cut to a
      single letter. One line per row instead. */
-  [data-squad-board] {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
   [style*="grid-template-columns:repeat(3"],
   [style*="grid-template-columns: repeat(3"],
   [style*="grid-template-columns:1fr 1fr 1fr"],
   [style*="grid-template-columns: 1fr 1fr 1fr"] {
     grid-template-columns: 1fr !important;
-  }
-  /* Opt-out: elements marked `data-mobile-keep-grid` keep whatever grid
-     template they declared inline. Use for dense, short-label grids like
-     formation chips where 2-col still fits fine at 360px. */
-  [data-mobile-keep-grid][style*="grid-template-columns:1fr 1fr"],
-  [data-mobile-keep-grid][style*="grid-template-columns: 1fr 1fr"] {
-    grid-template-columns: 1fr 1fr !important;
-  }
-  [data-mobile-keep-grid][style*="grid-template-columns:repeat(3"],
-  [data-mobile-keep-grid][style*="grid-template-columns: repeat(3"],
-  [data-mobile-keep-grid][style*="grid-template-columns:1fr 1fr 1fr"],
-  [data-mobile-keep-grid][style*="grid-template-columns: 1fr 1fr 1fr"] {
-    grid-template-columns: repeat(3, 1fr) !important;
   }
   /* auto-fill grids already responsive but clamp the min so 220/240px
      cards don't overflow narrow viewports. */
@@ -951,15 +637,6 @@ body[data-modal-open="true"] { overflow: hidden; }
   [style*="grid-template-columns:260px minmax(0, 1fr) 320px"],
   [style*="grid-template-columns: 260px minmax(0, 1fr) 320px"] {
     grid-template-columns: 1fr !important;
-  }
-  /* Compare panel 3-up (scoped to modal so it doesn't steal the match
-     scoreboard rule above which targets the same column template). */
-  [data-modal-panel] [style*="grid-template-columns:1fr 80px 1fr"],
-  [data-modal-panel] [style*="grid-template-columns: 1fr 80px 1fr"],
-  [data-modal-panel] [style*="grid-template-columns:1fr 140px 1fr"],
-  [data-modal-panel] [style*="grid-template-columns: 1fr 140px 1fr"] {
-    grid-template-columns: 1fr 36px 1fr !important;
-    gap: 6px !important;
   }
   /* Squad hero "1fr auto", player hero + sheet "auto 1fr auto",
      listings "auto 1fr auto auto" — collapse so content + actions stack. */
@@ -1026,451 +703,38 @@ body[data-modal-open="true"] { overflow: hidden; }
     padding-right: 14px !important;
   }
 
-  /* Match page: stats panel gets priority above commentary on mobile so
-     users can see the score summary without scrolling past 30+ events. */
-  [data-match-body] > [data-match-stats] { order: 1; }
-  [data-match-body] > [data-match-commentary] {
-    order: 2;
-    max-height: none !important;
-  }
-
-  /* Match scoreboard: cut score font-size so a 2-digit score fits */
-  [data-match-scoreboard] [data-match-score] {
-    font-size: 32px !important;
-  }
-  [data-match-scoreboard] .t-h2 {
-    font-size: 13px !important;
-  }
-  [data-match-scoreboard] {
-    padding: 0 !important;
-  }
-  /* Scoreboard inner: shrink padding; stack crest above team name on each side. */
-  [data-match-scoreboard] > div {
-    padding: 14px 10px !important;
-  }
-  /* Home/away clusters: stack crest + text vertically and centre them. */
-  [data-match-scoreboard] > div > div:first-child,
-  [data-match-scoreboard] > div > div:last-child {
-    flex-direction: column !important;
-    align-items: center !important;
-    text-align: center !important;
-    gap: 6px !important;
-    min-width: 0 !important;
-    justify-content: center !important;
-  }
-  [data-match-scoreboard] > div > div:last-child {
-    justify-content: center !important;
-  }
-  /* Shrink team crests inside the scoreboard */
-  [data-match-scoreboard] [data-crest] {
-    width: 40px !important;
-    height: 40px !important;
-  }
-
-  /* Pitch scales down on phones. The SVG preserves aspect ratio as "none",
-     so we set a sensible min-height. */
-  [data-tactic-pitch] {
-    min-height: 380px !important;
-  }
-
-  /*
-    Name plates come off the pitch on phones.
-
-    Eleven of them at 140px wide do not fit across 390px, so they overlapped
-    each other and the shirts underneath — the midfield three were a single
-    illegible smear. The shirt number and the position/rating line still say
-    who each disc is, the tap target is unchanged, and the full name is one
-    tap away in the player sheet.
-  */
-  [data-pitch-name] { display: none !important; }
-  /* Position + rating stays legible: 11px, and the "OVR" word drops so
-     "CB · 78" fits between neighbouring discs. */
-  [data-pitch-meta] {
-    font-size: 11px !important;
-  }
-  [data-pitch-ovr-label] { display: none; }
-
-  /* Tactic layout on mobile: re-order so the user sees PITCH → BENCH on the
-     same screen (the main interaction pair). Controls move below so the
-     user doesn't have to scroll past them to perform a swap. */
-  [data-tactic-layout] > [data-tactic-pitch] { order: 1; }
-  [data-tactic-layout] > [data-tactic-bench] { order: 2; }
-  [data-tactic-layout] > [data-tactic-controls] { order: 3; }
-  [data-tactic-layout] {
-    min-height: 0 !important;
-    gap: 12px !important;
-  }
-
-  /* Bench: horizontal carousel on mobile — one row of wide cards the user
-     can swipe through. Much faster than scrolling a vertical list below
-     the pitch. */
-  [data-tactic-bench-list] {
-    flex-direction: row !important;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    max-height: none !important;
-    gap: 8px !important;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 4px;
-    scroll-snap-type: x proximity;
-  }
-  [data-tactic-bench-list] > * {
-    flex: 0 0 auto !important;
-    min-width: 180px;
-    max-width: 220px;
-    scroll-snap-align: start;
-  }
-  /* Fade on the right edge to hint "more to scroll" on mobile. */
-  [data-tactic-bench] {
-    position: relative;
-  }
-  [data-tactic-bench]::after {
-    content: "";
-    position: absolute;
-    top: 32px;
-    right: 0;
-    bottom: 8px;
-    width: 32px;
-    background: linear-gradient(90deg, transparent, var(--panel) 85%);
-    pointer-events: none;
-    border-radius: 0 var(--r-lg) var(--r-lg) 0;
-  }
-
-  /* Controls panel: keep the formation chips readable but tighten spacing.
-     Also guarantee slider buttons actually flex (inline `flex:1` gets
-     clobbered by bench-list's flex:0 0 auto cascade in some browsers). */
-  [data-tactic-controls] {
-    gap: 12px !important;
-  }
-  [data-tactic-controls] [style*="flex:1"][style*="height:30"],
-  [data-tactic-controls] [style*="flex: 1"][style*="height: 30"] {
-    flex: 1 1 0% !important;
-    min-width: 0 !important;
-  }
-
-  /* Transfer filters: auto 1fr 1fr 1fr → position chips on top, 3 sliders
-     in a 2-col grid below (3rd slider takes full width). */
-  [data-transfer-filters] {
-    grid-template-columns: 1fr 1fr !important;
-    gap: 12px !important;
-  }
-  [data-transfer-filters] > *:first-child {
-    grid-column: 1 / -1;
-    overflow-x: auto;
-    padding-bottom: 4px;
-    -webkit-overflow-scrolling: touch;
-    flex-wrap: nowrap !important;
-  }
-  [data-transfer-filters] > *:first-child > * {
-    flex-shrink: 0;
-  }
-  [data-transfer-filters] > *:last-child {
-    grid-column: 1 / -1;
-  }
-
-  /* Transfer buy/sell rows — the 7-column grid is desktop-only; on phones
-     let the row flex-wrap so avatar + name take the top line and
-     stats/price/buttons wrap naturally below without clipping or
-     overflowing the viewport. */
-  [data-transfer-row],
-  [data-sell-row],
-  [data-compact-row] {
-    display: flex !important;
-    flex-wrap: wrap !important;
-    gap: 10px !important;
-    padding: 12px !important;
-    align-items: center !important;
-  }
-  [data-transfer-row] > *,
-  [data-sell-row] > *,
-  [data-compact-row] > * {
-    min-width: 0;
-  }
-  [data-transfer-row] > *:nth-child(2),
-  [data-sell-row] > *:nth-child(2),
-  [data-compact-row] > *:nth-child(2) {
-    flex: 1 1 55%;
-  }
-
-  /* Dense data tables (league standings, dashboard standings, squad list,
-     free agents, stats top-scorers, sub-plan) — wrap the outer container
-     with horizontal scroll so users can pan sideways rather than losing
-     columns. Rows keep a min-width so they don't compress.
-     A right-edge gradient fade hints "swipe for more" so users discover
-     the horizontal scroll without a hard scrollbar indicator. */
-  [data-dense-table] {
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    -webkit-overflow-scrolling: touch;
-    position: relative;
-    /* mask-image: right-edge fade — gradient is cheaper than a pseudo-
-       element here because the content scrolls. */
-    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
-            mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
-  }
-  [data-dense-table] > * {
-    min-width: 620px;
-  }
-  [data-dense-table][data-dense-table-wide] > * {
-    min-width: 720px;
-  }
-  [data-dense-table][data-dense-table-xwide] > * {
-    min-width: 900px;
-  }
-
-  /* Modal dialogs — ensure they fit phone viewport with room for close btn
-     and respect safe-area at bottom. */
-  [data-modal],
-  [data-modal-panel] {
-    max-width: calc(100vw - 16px) !important;
-    width: calc(100vw - 16px) !important;
-    max-height: calc(100vh - 80px) !important;
-    padding: 16px !important;
-    border-radius: 14px !important;
-  }
-  [data-modal-sheet] {
-    width: 100% !important;
-    max-width: 100% !important;
-    padding-bottom: 80px !important;
-  }
-  [data-modal-sheet-inner] {
-    padding: 16px !important;
-  }
-  /* Bottom-sheet modal header often uses a 3-col grid — collapse to 2 rows. */
-  [data-modal-sheet] [style*="grid-template-columns: auto 1fr auto"] {
-    grid-template-columns: 1fr !important;
-    gap: 10px !important;
-  }
-
   /* Headlines too big at desktop sizes on phones */
   .t-h1 { font-size: 24px !important; line-height: 1.15 !important; }
   .t-h2 { font-size: 18px !important; }
   .t-h3 { font-size: 15px !important; }
-  .t-display { font-size: 32px !important; }
-
-  /* Hero container font-sizes */
-  [data-lp-hero-title] { font-size: 40px !important; }
-
-  /* Giant numeric displays in widgets (week counter, score) */
-  [data-big-stat] {
-    font-size: 34px !important;
-  }
 
   /* Inputs tap-target friendly */
-  .input, button, select { min-height: 40px; }
-  .chip { min-height: 28px; }
+  .chip { min-height: 44px; padding: 0 14px; }
 
   /* Footer credit row wraps */
   footer { flex-wrap: wrap !important; padding: 20px 14px !important; }
 
   /* Bottom nav fixed (~60px); pad body bottom so content doesn't hide,
      plus respect iOS home indicator. */
-  body {
+  body:has(.app-shell) {
     padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px));
   }
 
-  /* TopNav container + right-side cluster: hide heavy desktop-only items
-     and shrink everything else so the bar fits <390px viewports. */
-  header [class*="t-mono"] { font-size: 12px !important; }
-  [data-topnav-container] {
-    padding: 10px 12px !important;
-    gap: 8px !important;
-  }
-  [data-topnav-right] {
-    gap: 6px !important;
-    margin-left: auto;
-  }
-  [data-topnav-right] .v-divider { display: none !important; }
-  [data-topnav-right] [data-topnav-balance] {
-    font-size: 12px !important;
-    white-space: nowrap;
-  }
-  [data-topnav-right] [data-topnav-league] {
-    max-width: 110px !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-  }
-
-  /*
-    Icon-only buttons in the top bar.
-
-    Measured at 390px: the right-hand cluster overflowed the viewport by 12px
-    on every screen in the app, and because an ancestor clips rather than
-    scrolls, the balance was simply cut off rather than reachable. The label
-    is the widest part and the icon already carries the meaning — the words
-    stay in `title` for anyone hovering with a pointer.
-  */
-  .btn-label-mobile-hidden { display: none !important; }
-
-  /*
-    Nothing in the bar may force it wider than the screen.
-
-    `min-width: 0` is the fix for the flex-item default of `min-width: auto`,
-    which refuses to shrink a child below its content width no matter what
-    max-widths are set on it — the reason the league switcher's ellipsis was
-    never reached.
-  */
-  [data-topnav-container] > * { min-width: 0; }
-  [data-topnav-right] { min-width: 0; flex-shrink: 1; }
-
-  /* Toast stack: right-aligned 360px is fine at desktop but clips off
-     the left on phones; re-anchor to bottom-centre and lift above the
-     fixed bottom nav. */
-  [data-toast-stack] {
-    right: 10px !important;
-    left: 10px !important;
-    bottom: calc(80px + env(safe-area-inset-bottom, 0px)) !important;
-    max-width: none !important;
-    align-items: center !important;
-  }
-  [data-toast-stack] > * {
-    width: 100% !important;
-    max-width: 420px;
-  }
-
-  /* Selected-player floating chip on tactic page: constrain its width and
-     lift it above the bottom nav + safe-area so iPhone users can read +
-     tap the "İptal" button without the home-indicator getting in the way. */
-  [data-selected-chip] {
-    left: 10px !important;
-    right: 10px !important;
-    bottom: calc(80px + env(safe-area-inset-bottom, 0px)) !important;
-    transform: none !important;
-    max-width: none !important;
-    width: auto !important;
-    flex-wrap: wrap !important;
-    justify-content: center !important;
-    padding: 10px 14px !important;
-    font-size: 12px !important;
-  }
-
-  /* Squad toolbar: filter chips horizontally scroll as a single row, then
-     search + sort + view toggle + compare flow below. */
-  [data-squad-toolbar] {
-    gap: 10px !important;
-    flex-direction: column !important;
-    align-items: stretch !important;
-  }
-  [data-squad-toolbar] > * {
-    width: 100% !important;
-    justify-content: flex-start !important;
-    flex-wrap: nowrap !important;
-  }
-  [data-squad-toolbar] > *:first-child {
-    overflow-x: auto !important;
-    padding-bottom: 4px;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-  [data-squad-toolbar] > *:first-child::-webkit-scrollbar {
-    display: none;
-  }
-  [data-squad-toolbar] > *:first-child > * {
-    flex-shrink: 0;
-  }
-  [data-squad-toolbar] > *:last-child {
-    flex-wrap: wrap !important;
-    justify-content: space-between !important;
-    gap: 8px !important;
-  }
-  [data-squad-toolbar] input[placeholder] {
-    width: 100% !important;
-    min-width: 0;
-  }
-  [data-squad-toolbar] > *:last-child > .glass {
-    flex: 1 1 100% !important;
-    order: -1;
-  }
-
-  /* Squad hero stat strip — 4-col becomes 2x2 on mobile, already collapses
-     via repeat(4). Borders between need adjustment on the new 2-col grid. */
-  [data-squad-hero-stats] > * {
-    border-left: none !important;
-    border-top: 1px solid var(--border) !important;
-  }
-  [data-squad-hero-stats] > *:nth-child(1),
-  [data-squad-hero-stats] > *:nth-child(2) {
-    border-top: none !important;
-  }
-  [data-squad-hero-stats] > *:nth-child(odd) {
-    border-right: 1px solid var(--border) !important;
-  }
-
-  /* Sub-plan rows: 6-col grid becomes wrap with the two selects full-width. */
-  [data-subplan-row] {
-    display: grid !important;
-    grid-template-columns: 32px 1fr 32px !important;
-    grid-template-areas:
-      "num minute action"
-      "out out out"
-      "in in in" !important;
-    gap: 8px !important;
-  }
-  [data-subplan-row] > *:nth-child(1) { grid-area: num; }
-  [data-subplan-row] > *:nth-child(2) { grid-area: minute; }
-  [data-subplan-row] > *:nth-child(3) { grid-area: out; }
-  [data-subplan-row] > *:nth-child(4) { display: none; }
-  [data-subplan-row] > *:nth-child(5) { grid-area: in; }
-  [data-subplan-row] > *:nth-child(6) { grid-area: action; }
-
-  /* Cup bracket: horizontal scroll on mobile so the 4-round flow reads
-     left-to-right as intended. Each round column stays ~220px wide. */
-  [data-cup-bracket] {
-    grid-template-columns: repeat(4, 220px) !important;
-    overflow-x: auto !important;
-    padding-bottom: 8px;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  /* Dashboard top ribbon — keep the club header visible and let the
-     stat chips flow into a compact second row. Tighten gaps so 3 chips +
-     streak fit on one wrap line. */
-  [data-dashboard-ribbon] {
-    gap: 10px !important;
-  }
-  [data-dashboard-ribbon] > .chip,
-  [data-dashboard-ribbon] [class*="chip"] {
-    font-size: 12px !important;
-    padding: 3px 8px !important;
-  }
-  /* The invisible flex:1 spacer is useless on mobile (prevents wrap
-     rhythm) — hide it so chips sit immediately after the header. */
-  [data-dashboard-ribbon] > div[style*="flex: 1"] {
-    display: none !important;
-  }
-
-  /* Profile "Leagues" row: 5-col → stack crest + info + rank + week. */
-  [data-profile-league-row] {
-    display: grid !important;
-    grid-template-columns: 10px 1fr auto !important;
-    gap: 8px !important;
-  }
-  [data-profile-league-row] > *:nth-child(4),
-  [data-profile-league-row] > *:nth-child(5) {
-    grid-column: 2 / 4;
-    font-size: 12px !important;
-  }
-}
-
-/* Medium screens: three-col auto-fill grids get an explicit 2-col cap so
-   cards don't squeeze into an awkward 3-across at 800-1000px. */
-@media (min-width: 760px) and (max-width: 1040px) {
-  [style*="grid-template-columns: repeat(auto-fill, minmax(240px, 1fr))"],
-  [style*="grid-template-columns: repeat(auto-fill, minmax(220px, 1fr))"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  }
-  [style*="grid-template-columns: 260px minmax(0, 1fr) 320px"] {
-    grid-template-columns: 200px minmax(0, 1fr) 240px !important;
-  }
 }
 
 /* Very small phones (iPhone SE, 320-360px) — extra clamp on padding and
    hero typography so nothing overflows horizontally. */
 @media (max-width: 380px) {
-  [data-lp-hero-title] { font-size: 32px !important; }
   .t-h1 { font-size: 22px !important; }
-  .t-display { font-size: 28px !important; }
-  [data-match-scoreboard] [data-match-score] { font-size: 30px !important; }
-  [data-topnav-balance] { display: none !important; }
-  [data-topnav-crest] { display: none !important; }
 }
+
+/* Bildirimler: popover, açık pencerenin de üstünde durur. */
+.toast-stack { position: fixed; inset: auto 24px 24px auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; width: min(380px, calc(100vw - 32px)); color: var(--text); pointer-events: none; }
+.toast-stack:popover-open { display: flex; flex-direction: column-reverse; gap: 8px; }
+.toast { display: flex; gap: 12px; padding: 14px 18px; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-pop); font-size: 14.5px; line-height: 1.45; animation: toast-in 220ms var(--ease) both; }
+.toast > span { flex: none; }
+.toast b { font-weight: 650; }
+.toast p { margin: 0; color: var(--muted); }
+@keyframes toast-in { from { opacity: 0; translate: 0 10px; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+@media (max-width: 899px) { .toast-stack { inset: auto 16px calc(84px + env(safe-area-inset-bottom, 0px)); } }

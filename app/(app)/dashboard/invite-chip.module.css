@@ -1,0 +1,7 @@
+.chip { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--panel-2); color: var(--text-2); font: inherit; font-size: 14.5px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background 150ms var(--ease), scale 150ms var(--ease); }
+.chip:hover { background: var(--panel-hover); }
+.chip:active { scale: 0.97; }
+.chip code { font-family: inherit; font-weight: 750; letter-spacing: 0.08em; color: var(--text); }
+.chip svg { color: var(--muted); }
+.chip[data-state="ok"] svg { color: var(--emerald); }
+.chip[data-state="fail"] svg { color: var(--warn); }

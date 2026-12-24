@@ -49,15 +49,14 @@ export default async function TacticPage() {
   const bench = saved.bench.filter((id) => owned.has(id));
 
   return (
-    <div className="space-y-8">
-      <TacticUi
-        squad={squad}
-        initial={{ ...tacticsFrom(ctx.club), formation }}
-        presets={presets}
-        subPlan={subPlan}
-        savedXi={xi}
-        savedBench={bench}
-      />
-    </div>
+    <TacticUi
+      club={{ color: ctx.club.color, color2: ctx.club.color2, short: ctx.club.shortName }}
+      squad={squad}
+      initial={{ ...tacticsFrom(ctx.club), formation }}
+      presets={presets}
+      subPlan={subPlan}
+      savedXi={xi}
+      savedBench={bench}
+    />
   );
 }

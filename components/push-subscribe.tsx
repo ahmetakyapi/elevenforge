@@ -12,7 +12,7 @@ const VAPID_PUBLIC = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
  * VAPID isn't configured the button shows a disabled state instead of
  * silently failing.
  */
-export function PushSubscribeButton() {
+export function PushSubscribeButton({ full = false }: { full?: boolean } = {}) {
   const [supported, setSupported] = useState<boolean | null>(null);
   const [subscribed, setSubscribed] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -36,7 +36,6 @@ export function PushSubscribeButton() {
       try {
         if (!VAPID_PUBLIC) {
           toast({
-            icon: "⚠",
             title: "Push devre dışı",
             body: "VAPID anahtarı ayarlanmamış (dev modu).",
             accent: "var(--muted)",
@@ -47,7 +46,6 @@ export function PushSubscribeButton() {
         const permission = await Notification.requestPermission();
         if (permission !== "granted") {
           toast({
-            icon: "🔕",
             title: "İzin verilmedi",
             body: "Bildirimler tarayıcıda kapalı kaldı.",
             accent: "var(--danger)",
@@ -70,14 +68,12 @@ export function PushSubscribeButton() {
         if (!res.ok) throw new Error("subscribe failed");
         setSubscribed(true);
         toast({
-          icon: "🔔",
           title: "Bildirimler açıldı",
           body: "Maç sonu, casus ve transfer haberlerini al.",
           accent: "var(--emerald)",
         });
       } catch (err) {
         toast({
-          icon: "⚠",
           title: "Olmadı",
           body: String((err as Error).message ?? err),
           accent: "var(--danger)",
@@ -129,7 +125,7 @@ export function PushSubscribeButton() {
       disabled={pending}
       title={subscribed ? "Bildirimleri Kapat" : "Bildirimleri Aç"}
       aria-label={subscribed ? "Bildirimleri Kapat" : "Bildirimleri Aç"}
-      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+      style={full ? { width: "100%", minHeight: 46 } : undefined}
     >
       {/* The label is hidden on phones (see .btn-label-mobile-hidden in
           app/globals.css). "Bildirimleri Aç" is the widest thing in the top
@@ -140,7 +136,7 @@ export function PushSubscribeButton() {
         <>
           <Bell size={14} strokeWidth={1.6} style={{ color: "var(--emerald)" }} />
           <span
-            className="btn-label-mobile-hidden btn-label-compact-hidden"
+            className={full ? undefined : "btn-label-mobile-hidden btn-label-compact-hidden"}
             style={{ fontSize: 12 }}
           >
             Açık
@@ -150,7 +146,7 @@ export function PushSubscribeButton() {
         <>
           <BellOff size={14} strokeWidth={1.6} />
           <span
-            className="btn-label-mobile-hidden btn-label-compact-hidden"
+            className={full ? undefined : "btn-label-mobile-hidden btn-label-compact-hidden"}
             style={{ fontSize: 12 }}
           >
             Bildirimleri Aç

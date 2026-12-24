@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { clubs, cupFixtures, leagues } from "@/lib/schema";
+import { formatInZone } from "@/lib/match-time";
 import type { LeagueContext } from "@/lib/session";
 
 export type CupTie = {
@@ -22,6 +23,8 @@ export type CupTie = {
   winnerId: string | null;
   status: string;
   scheduledAtMs: number;
+  /** Kick-off day in the league's own time zone, e.g. "12 Şubat". */
+  dateLabel: string;
 };
 
 export async function loadCupBracket(
@@ -70,6 +73,7 @@ export async function loadCupBracket(
       winnerId: r.winnerClubId,
       status: r.status,
       scheduledAtMs: new Date(r.scheduledAt).getTime(),
+      dateLabel: formatInZone(new Date(r.scheduledAt), lg.timeZone, { day: "numeric", month: "long" }),
     };
   });
 

@@ -185,7 +185,7 @@ export async function runTransferBots(opts: { leagueId?: string } = {}) {
         leagueId,
         clubId: winner.id,
         eventType: "transfer",
-        text: `${winner.name} otomatik teklifle ${playerRow?.name ?? "?"} aldı (€${(listing.priceCents / 100 / 1_000_000).toFixed(1)}M).`,
+        text: `${winner.name} otomatik teklifle ${playerRow?.name ?? "?"} aldı (€${(listing.priceCents / 100 / 1_000_000).toFixed(1).replace(".", ",")}M).`,
       });
       purchased++;
     }

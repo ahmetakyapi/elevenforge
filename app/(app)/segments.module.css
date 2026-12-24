@@ -1,0 +1,9 @@
+.track { display: inline-flex; gap: 2px; padding: 4px; border-radius: 14px; background: var(--panel); }
+.track button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 11px; background: none; color: var(--muted); font: inherit; font-size: 15px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background 150ms var(--ease), color 150ms var(--ease); }
+.track button:hover { color: var(--text); }
+.track button[aria-selected="true"] { background: var(--panel-hover); color: var(--text); }
+.track span { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent-fill); color: var(--on-accent); font-size: 13px; line-height: 20px; }
+@media (max-width: 760px) {
+  .track { display: flex; }
+  .track button { flex: 1 1 auto; padding: 0 8px; font-size: 14.5px; }
+}

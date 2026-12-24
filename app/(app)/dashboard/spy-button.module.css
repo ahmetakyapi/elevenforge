@@ -1,0 +1,9 @@
+.dials { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 16px 24px; margin: 0 0 16px; }
+.dials dt { font-size: 14px; color: var(--muted); }
+.dials dd { margin: 2px 0 0; font-size: 17px; font-weight: 700; }
+.lineup { list-style: none; margin: 0; padding: 0; }
+.lineup li { display: flex; align-items: center; gap: 12px; min-height: 40px; font-size: 15px; }
+.player { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.role { font-size: 14px; color: var(--muted); }
+.lineup b { width: 32px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) { .dials { grid-template-columns: 1fr 1fr; justify-content: stretch; } }

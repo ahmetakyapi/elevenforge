@@ -4,10 +4,11 @@ import type { Position } from "@/types";
 export const cn = (...inputs: ClassValue[]) => clsx(inputs);
 
 export const fmtEUR = (n: number): string => {
-  if (n >= 1_000_000_000) return `€${(n / 1_000_000_000).toFixed(1)}B`;
+  if (n < 0) return `-${fmtEUR(-n)}`;
+  if (n >= 1_000_000_000) return `€${(n / 1_000_000_000).toFixed(1).replace(".", ",")}B`;
   if (n >= 1_000_000) {
     const v = n / 1_000_000;
-    return `€${v >= 10 ? Math.round(v) : v.toFixed(1)}M`;
+    return `€${v >= 10 ? Math.round(v) : v.toFixed(1).replace(".", ",")}M`;
   }
   if (n >= 1_000) return `€${Math.round(n / 1_000)}K`;
   return `€${n}`;

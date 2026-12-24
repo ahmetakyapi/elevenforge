@@ -5,7 +5,7 @@ import { useState, useTransition } from "react";
 import { toggleWishlist } from "./wishlist-actions";
 
 /**
- * Star/bookmark toggle on a listing card. Optimistic UI: flips state
+ * Bookmark toggle on a listing row. Optimistic UI: flips state
  * locally on click, reverts on server failure. Used inside the
  * extra-actions row.
  */
@@ -22,7 +22,7 @@ export function WishlistToggle({
   return (
     <button
       type="button"
-      className="btn btn-ghost btn-sm"
+      className="btn btn-ghost"
       onClick={(e) => {
         e.stopPropagation();
         const prev = watching;
@@ -36,17 +36,13 @@ export function WishlistToggle({
       }}
       disabled={pending}
       title={watching ? "İzleme listesinden çıkar" : "İzleme listesine ekle"}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        color: watching ? "var(--gold)" : "var(--muted)",
-      }}
+      aria-pressed={watching}
+      style={watching ? { color: "var(--gold)" } : undefined}
     >
       {watching ? (
-        <BookmarkCheck size={12} strokeWidth={1.6} />
+        <BookmarkCheck size={18} strokeWidth={1.7} />
       ) : (
-        <Bookmark size={12} strokeWidth={1.6} />
+        <Bookmark size={18} strokeWidth={1.7} />
       )}
       {watching ? "İzliyorsun" : "İzle"}
     </button>

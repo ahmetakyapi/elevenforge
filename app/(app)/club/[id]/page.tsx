@@ -1,25 +1,24 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Bot, ChevronRight, MapPin, Trophy, User2 } from "lucide-react";
-import { Crest, OvrChip, PosBadge } from "@/components/ui/primitives";
+import { ArrowLeft } from "lucide-react";
+import { CrestMark, Shirt } from "@/components/ui/crest";
 import { requireLeagueContext } from "@/lib/session";
-import { loadClubDetail } from "@/lib/queries/club-detail";
-import { fmtEUR } from "@/lib/utils";
+import { loadClubDetail, type ClubDetailPlayer } from "@/lib/queries/club-detail";
+import { POS_FULL, fmtEUR } from "@/lib/utils";
+import type { Position } from "@/types";
+import { roleName } from "../../transfer/labels";
+import s from "./club.module.css";
 
 export const dynamic = "force-dynamic";
 
-const RESULT_TINT: Record<"W" | "D" | "L", string> = {
-  W: "var(--emerald)",
-  D: "var(--muted)",
-  L: "var(--danger)",
+const STATUS: Record<string, { label: string; bad?: boolean }> = {
+  injured: { label: "Sakat", bad: true },
+  suspended: { label: "Cezalı", bad: true },
+  listed: { label: "Satışta" },
+  training: { label: "Antrenmanda" },
 };
-
-const STATUS_BADGE: Record<string, { label: string; tint: string }> = {
-  injured: { label: "Sakat", tint: "var(--danger)" },
-  suspended: { label: "Cezalı", tint: "var(--warn)" },
-  listed: { label: "Satışta", tint: "var(--emerald)" },
-  training: { label: "Antrenman", tint: "var(--cyan)" },
-};
+const RESULT = { W: "Galibiyet", D: "Beraberlik", L: "Mağlubiyet" } as const;
+const POSITIONS: Position[] = ["GK", "DEF", "MID", "FWD"];
 
 export default async function ClubPage({
   params,
@@ -31,444 +30,122 @@ export default async function ClubPage({
   const club = await loadClubDetail(ctx, id);
   if (!club) notFound();
 
+  const kit = { color: club.color, color2: club.color2, short: club.shortName };
   const gd = club.goalsFor - club.goalsAgainst;
+  const next = club.next;
+  const facts: Array<[string, string]> = [
+    ["Lig", `${club.position}. sırada, ${club.points} puan`],
+    ["Sonuçlar", `${club.wins}G ${club.draws}B ${club.losses}M`],
+    ["Averaj", `${gd > 0 ? "+" : ""}${gd}`],
+    ["Kadro değeri", fmtEUR(club.squadValueEur)],
+    ["Ortalama güç", club.avgOverall.toFixed(1).replace(".", ",")],
+    ["Prestij", `${club.prestige}`],
+  ];
 
   return (
-    <div style={{ maxWidth: 1180, margin: "0 auto", padding: "20px 28px 60px" }}>
-      <Link
-        href="/standings"
-        className="btn btn-ghost btn-sm"
-        style={{ gap: 7, marginBottom: 18 }}
-      >
-        <ArrowLeft size={14} strokeWidth={1.8} />
+    <div className="page">
+      <Link href="/standings" className={s.back}>
+        <ArrowLeft size={18} strokeWidth={1.7} aria-hidden />
         Puan Durumu
       </Link>
-
-      {/* Identity band, painted in the club's own colours so two rival pages
-          never look like the same page. */}
-      <section
-        style={{
-          position: "relative",
-          overflow: "hidden",
-          borderRadius: 20,
-          border: "1px solid var(--border)",
-          background: `linear-gradient(120deg, color-mix(in oklab, ${club.color} 26%, var(--panel)) 0%, var(--panel) 55%, var(--panel-2) 100%)`,
-          padding: "26px 28px",
-          marginBottom: 18,
-        }}
-      >
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            inset: 0,
-            background: `radial-gradient(circle at 88% 12%, color-mix(in oklab, ${club.color2} 30%, transparent), transparent 55%)`,
-            pointerEvents: "none",
-          }}
-        />
-        <div
-          style={{
-            position: "relative",
-            display: "flex",
-            alignItems: "center",
-            gap: 20,
-            flexWrap: "wrap",
-          }}
-        >
-          <Crest
-            clubId={club.id}
-            size={72}
-            ring
-            club={{ color: club.color, color2: club.color2, short: club.shortName }}
-          />
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                flexWrap: "wrap",
-              }}
-            >
-              <span className="t-label">
-                {club.division === 1 ? "Süper Lig" : "1. Lig"}
-              </span>
-              <span
-                style={{
-                  fontSize: 12.5,
-                  padding: "2px 8px",
-                  borderRadius: 999,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                  background: club.isBot
-                    ? "color-mix(in oklab, var(--muted) 18%, transparent)"
-                    : "color-mix(in oklab, var(--accent) 20%, transparent)",
-                  color: club.isBot ? "var(--muted)" : "var(--accent)",
-                  fontWeight: 700,
-                }}
-              >
-                {club.isBot ? (
-                  <Bot size={11} strokeWidth={1.9} />
-                ) : (
-                  <User2 size={11} strokeWidth={1.9} />
-                )}
-                {club.managerLabel}
-              </span>
-              {club.isMine && (
-                <span
-                  style={{
-                    fontSize: 12.5,
-                    padding: "2px 8px",
-                    borderRadius: 999,
-                    background: "color-mix(in oklab, var(--accent) 28%, transparent)",
-                    color: "var(--accent)",
-                    fontWeight: 700,
-                  }}
-                >
-                  Senin Kulübün
-                </span>
-              )}
-            </div>
-            <h1 className="t-h1" style={{ margin: "6px 0 4px" }}>
-              {club.name}
-            </h1>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-                color: "var(--muted)",
-                fontSize: 13,
-                flexWrap: "wrap",
-              }}
-            >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                <MapPin size={13} strokeWidth={1.7} />
-                {club.city}
-              </span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                <Trophy size={13} strokeWidth={1.7} />
-                Prestij {club.prestige}
-              </span>
-            </div>
-          </div>
-
-          {/* Position, given the weight it has in a table-driven game. */}
-          <div style={{ textAlign: "right" }}>
-            <div
-              className="t-mono"
-              style={{
-                fontSize: 46,
-                fontWeight: 800,
-                lineHeight: 1,
-                letterSpacing: "-0.04em",
-                color: "var(--text)",
-              }}
-            >
-              {club.position}
-              <span style={{ fontSize: 18, color: "var(--muted)" }}>
-                /{club.divisionSize}
-              </span>
-            </div>
-            <span className="t-label">
-              Sıra · {club.points} Puan
-            </span>
-          </div>
+      <header className={s.id}>
+        <CrestMark club={kit} size={76} />
+        <div>
+          <h1>{club.name}</h1>
+          <p>
+            {club.city}, {club.division === 1 ? "Süper Lig" : "1. Lig"}. {club.isMine ? "Senin kulübün" : `Menajeri ${club.managerName}`}.
+          </p>
         </div>
-      </section>
+      </header>
 
-      {/* Season line + squad shape, as numbers you can compare at a glance. */}
-      <section
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(128px, 1fr))",
-          gap: 10,
-          marginBottom: 18,
-        }}
-      >
-        {(
-          [
-            ["Oynanan", String(club.played), "var(--text)"],
-            ["G / B / M", `${club.wins}/${club.draws}/${club.losses}`, "var(--text)"],
-            [
-              "Averaj",
-              `${gd > 0 ? "+" : ""}${gd}`,
-              gd > 0 ? "var(--emerald)" : gd < 0 ? "var(--danger)" : "var(--muted)",
-            ],
-            ["Atılan / Yenen", `${club.goalsFor}/${club.goalsAgainst}`, "var(--text)"],
-            ["Kadro Değeri", fmtEUR(club.squadValueEur), "var(--emerald)"],
-            ["Ort. Overall", club.avgOverall.toFixed(1), "var(--gold)"],
-            ["Ort. Yaş", club.avgAge.toFixed(1), "var(--text)"],
-          ] as Array<[string, string, string]>
-        ).map(([label, value, tint]) => (
-          <div
-            key={label}
-            style={{
-              borderRadius: 14,
-              border: "1px solid var(--border)",
-              background: "var(--panel)",
-              padding: "12px 14px",
-            }}
-          >
-            <span className="t-label">
-              {label}
-            </span>
-            <div
-              className="t-mono"
-              style={{ fontSize: 19, fontWeight: 700, color: tint, marginTop: 4 }}
-            >
-              {value}
-            </div>
-          </div>
-        ))}
-      </section>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr) 320px",
-          gap: 18,
-          alignItems: "start",
-        }}
-        data-club-layout
-      >
-        {/* Squad. Every row goes to the player page, which is where an offer
-            is actually made — the point of coming here from the table. */}
-        <section
-          style={{
-            borderRadius: 18,
-            border: "1px solid var(--border)",
-            background: "var(--panel)",
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "14px 18px",
-              borderBottom: "1px solid var(--border)",
-            }}
-          >
-            <span className="t-label">
-              Kadro · {club.squad.length} Oyuncu
-            </span>
-            <span className="t-caption" style={{ fontSize: 12 }}>
-              Bir oyuncuya tıkla → teklif yap
-            </span>
-          </div>
-
-          {club.squad.length === 0 ? (
-            <div style={{ padding: 30, textAlign: "center", color: "var(--muted)" }}>
-              Bu kulübün kadrosu boş.
-            </div>
-          ) : (
-            club.squad.map((p, i) => {
-              const badge = STATUS_BADGE[p.status];
-              return (
-                <Link
-                  key={p.id}
-                  href={`/player/${p.id}`}
-                  className="club-squad-row"
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "44px 34px minmax(0, 1fr) 86px 54px 96px 18px",
-                    gap: 10,
-                    alignItems: "center",
-                    padding: "10px 18px",
-                    textDecoration: "none",
-                    color: "var(--text)",
-                    borderBottom:
-                      i === club.squad.length - 1 ? "none" : "1px solid var(--border)",
-                    background:
-                      i % 2 === 0
-                        ? "color-mix(in oklab, var(--panel-2) 40%, transparent)"
-                        : "transparent",
-                  }}
-                >
-                  <OvrChip ovr={p.ovr} size="sm" />
-                  <PosBadge pos={p.pos} size={22} />
-                  <div style={{ minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 600,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {p.name}
-                    </div>
-                    <span
-                      className="t-mono"
-                      style={{ fontSize: 12, color: "var(--muted)" }}
-                    >
-                      {p.role} · {p.nat}
-                      {p.num !== null && ` · #${p.num}`}
-                    </span>
-                  </div>
-                  <div>
-                    {badge && (
-                      <span
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 600,
-                          padding: "2px 7px",
-                          borderRadius: 5,
-                          background: `color-mix(in oklab, ${badge.tint} 16%, transparent)`,
-                          color: badge.tint,
-                        }}
-                      >
-                        {badge.label}
-                      </span>
-                    )}
-                  </div>
-                  <span
-                    className="t-mono"
-                    style={{ fontSize: 12, color: "var(--muted)", textAlign: "center" }}
-                  >
-                    {p.age}y
-                  </span>
-                  <span
-                    className="t-mono"
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 600,
-                      color: "var(--emerald)",
-                      textAlign: "right",
-                    }}
-                  >
-                    {fmtEUR(p.valueEur)}
-                  </span>
-                  <ChevronRight
-                    size={14}
-                    strokeWidth={1.8}
-                    style={{ color: "var(--muted-2)" }}
-                  />
-                </Link>
-              );
-            })
-          )}
-        </section>
-
-        <aside style={{ display: "grid", gap: 14 }}>
-          {club.next && (
-            <section
-              style={{
-                borderRadius: 18,
-                border: "1px solid var(--border)",
-                background: "var(--panel)",
-                padding: 16,
-              }}
-            >
-              <span className="t-label">
-                Sıradaki Maç
-              </span>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  marginTop: 10,
-                }}
-              >
-                <Crest
-                  clubId={club.next.opponentId}
-                  size={30}
-                  club={{
-                    color: club.next.opponentColor,
-                    color2: club.next.opponentColor2,
-                    short: club.next.opponentShort,
-                  }}
-                />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-                    {club.next.opponentName}
-                  </div>
-                  <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
-                    {club.next.isHome ? "Ev Sahibi" : "Deplasman"} · Hafta{" "}
-                    {club.next.week}
-                  </span>
+      <div className={s.body}>
+        <aside className={s.side}>
+          <section className={`glass ${s.card}`} aria-label="Kulüp bilgileri">
+            <dl>
+              {facts.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
                 </div>
-              </div>
-            </section>
-          )}
+              ))}
+            </dl>
+          </section>
 
-          <section
-            style={{
-              borderRadius: 18,
-              border: "1px solid var(--border)",
-              background: "var(--panel)",
-              padding: 16,
-            }}
-          >
-            <span className="t-label">
-              Son Maçlar
-            </span>
-            {club.recent.length === 0 ? (
-              <p className="t-caption" style={{ fontSize: 12, marginTop: 10 }}>
-                Henüz maç oynanmadı.
-              </p>
-            ) : (
-              <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
-                {club.recent.map((f) => (
-                  <Link
-                    key={f.id}
-                    href={`/match/${f.id}`}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 9,
-                      textDecoration: "none",
-                      color: "var(--text)",
-                    }}
-                  >
-                    <span
-                      className="t-mono"
-                      style={{
-                        width: 20,
-                        height: 20,
-                        borderRadius: 5,
-                        flexShrink: 0,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontSize: 12,
-                        fontWeight: 800,
-                        color: f.result ? RESULT_TINT[f.result] : "var(--muted)",
-                        background: f.result
-                          ? `color-mix(in oklab, ${RESULT_TINT[f.result]} 16%, transparent)`
-                          : "transparent",
-                      }}
-                    >
-                      {f.result ?? "–"}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: 12.5,
-                        flex: 1,
-                        minWidth: 0,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {f.isHome ? "" : "@ "}
-                      {f.opponentName}
-                    </span>
-                    <span className="t-mono" style={{ fontSize: 12, fontWeight: 700 }}>
-                      {f.homeScore}-{f.awayScore}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            )}
+          <section>
+            <h2 className={s.title}>Maçlar</h2>
+            <div className={`glass ${s.list}`}>
+              {next && (
+                <Link href={`/club/${next.opponentId}`} className={s.match}>
+                  <CrestMark
+                    size={26}
+                    club={{ color: next.opponentColor, color2: next.opponentColor2, short: next.opponentShort }}
+                  />
+                  <span>{next.opponentName}</span>
+                  <em>{next.isHome ? "Sıradaki, evinde" : "Sıradaki, deplasmanda"}</em>
+                </Link>
+              )}
+              {club.recent.map((f) => (
+                <Link key={f.id} href={`/club/${f.opponentId}`} className={s.match}>
+                  <CrestMark size={26} club={{ color: f.opponentColor, color2: f.opponentColor2, short: f.opponentShort }} />
+                  <span>{f.opponentName}</span>
+                  {f.result && <i data-r={f.result} role="img" aria-label={RESULT[f.result]} />}
+                  <b>
+                    {f.isHome ? f.homeScore : f.awayScore}-{f.isHome ? f.awayScore : f.homeScore}
+                  </b>
+                </Link>
+              ))}
+              {!next && club.recent.length === 0 && <p className={s.none}>Fikstür çekilince maçları burada görünür.</p>}
+            </div>
           </section>
         </aside>
+
+        <section className={s.squad}>
+          <h2 className={s.title}>Kadro</h2>
+          {!club.isMine && club.squad.length > 0 && <p className={s.hint}>Teklif vermek için oyuncuyu seç.</p>}
+          {club.squad.length === 0 ? (
+            <p className={`glass ${s.none}`}>Bu kulübün kadrosunda oyuncu yok.</p>
+          ) : (
+            <div className={`glass ${s.list}`}>
+              {POSITIONS.map((pos) => {
+                const list = club.squad.filter((p) => p.pos === pos);
+                if (list.length === 0) return null;
+                return (
+                  <section key={pos}>
+                    <h3>{POS_FULL[pos]}</h3>
+                    {list.map((p) => (
+                      <PlayerRow key={p.id} p={p} kit={kit} />
+                    ))}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
     </div>
+  );
+}
+
+function PlayerRow({ p, kit }: { p: ClubDetailPlayer; kit: { color: string; color2: string; short: string } }) {
+  const status = STATUS[p.status];
+  return (
+    <Link href={`/player/${p.id}`} className={s.player}>
+      <Shirt club={kit} number={p.num} keeper={p.pos === "GK"} size={42} />
+      <span className={s.who}>
+        <b>{p.name}</b>
+        <span>
+          {roleName(p.role)}, {p.age} yaş
+          {status && (
+            <>
+              , <em data-bad={status.bad}>{status.label.toLocaleLowerCase("tr")}</em>
+            </>
+          )}
+        </span>
+      </span>
+      <span className={s.value}>{fmtEUR(p.valueEur)}</span>
+      <span className={s.ovr} title="Genel güç">
+        {p.ovr}
+      </span>
+    </Link>
   );
 }

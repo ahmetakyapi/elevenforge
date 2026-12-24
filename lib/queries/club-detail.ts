@@ -15,7 +15,8 @@
  */
 import { and, desc, eq, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { clubs, fixtures, players } from "@/lib/schema";
+import { clubs, fixtures, players, users } from "@/lib/schema";
+import { managerFor } from "@/lib/managers";
 import type { LeagueContext } from "@/lib/session";
 import { sortStandings } from "@/lib/standings";
 import type { Position } from "@/types";
@@ -62,7 +63,8 @@ export type ClubDetail = {
   prestige: number;
   isMine: boolean;
   isBot: boolean;
-  managerLabel: string;
+  /** Same name the newspaper prints for this dugout (lib/managers.ts). */
+  managerName: string;
   position: number;
   divisionSize: number;
   played: number;
@@ -91,6 +93,13 @@ export async function loadClubDetail(
     // resolve, or the page becomes a cross-league information leak.
     .where(and(eq(clubs.id, clubId), eq(clubs.leagueId, ctx.league.id)));
   if (!club) return null;
+
+  const [owner] = club.ownerUserId
+    ? await db
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.id, club.ownerUserId))
+    : [];
 
   const divisionClubs = await db
     .select()
@@ -238,7 +247,7 @@ export async function loadClubDetail(
     prestige: club.prestige,
     isMine: club.id === ctx.club.id,
     isBot: club.aiManaged,
-    managerLabel: club.aiManaged ? "Yapay Zekâ Menajer" : "İnsan Menajer",
+    managerName: managerFor({ ...club, ownerName: owner?.name }).name,
     position,
     divisionSize: divisionClubs.length,
     played: club.seasonWins + club.seasonDraws + club.seasonLosses,

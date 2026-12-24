@@ -85,7 +85,7 @@ export async function dispatchTransferPush(input: {
 }): Promise<void> {
   await sendPush(input.toUserId, {
     title: "Oyuncun satıldı",
-    body: `${input.fromClubName} ${input.playerName}'i €${(input.priceEur / 1_000_000).toFixed(1)}M karşılığında aldı.`,
+    body: `${input.fromClubName} ${input.playerName}'i €${(input.priceEur / 1_000_000).toFixed(1).replace(".", ",")}M karşılığında aldı.`,
     url: "/transfer",
   });
 }
